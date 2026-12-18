@@ -1,0 +1,6 @@
+Synthetic fixture for the Amadeus latency log reader. No connections or devices were used.
+[LATENCY] stage=first_sentence_enqueued ms=607.8 id=sentence_1_demo chars=12
+[LATENCY] stage=first_sentence_dequeued ms=611.2 id=sentence_1_demo
+[LATENCY] stage=first_tts_enter ms=620.0 id=sentence_1_demo stream=1
+[LATENCY] stage=first_chunk_generated ms=942.8 id=sentence_1_demo samples=4096
+[LATENCY] stage=first_play ms=1012.1 id=sentence_1_demo lead_ms=40 mode=s1_stream

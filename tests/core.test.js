@@ -1,0 +1,147 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { parse, analyze, maxBytes } = require("../src/core.js");
+const benchmark = require("../examples/amadeus-fish.json");
+
+const trace = (...turns) => parse(JSON.stringify({ version: 1, turns }));
+const marker = (stage, ms, id) => "INFO [LATENCY] stage=" + stage + " ms=" + ms + " id=" + id;
+
+test("stage comparisons exclude the selected turn, unmatched boundaries and different endpoints", () => {
+  const { compare } = require("../src/core.js");
+  const rows = parse(JSON.stringify(benchmark)).turns.map(analyze);
+  const gap = rows[0].spans[1];
+  rows.push(analyze({ events: { chat_send: 0, sentence_ready: 1, tts_start: 50 } }));
+  rows.push(analyze({ events: { chat_send: 0, sentence_ready: 1, signal_write: 100 } }));
+  const result = compare(rows, 0, gap);
+  assert.equal(result.matches.length, 3);
+  assert.equal(result.delta, 522.527);
+  assert.equal(compare([rows[0]], 0, gap).delta, null);
+  assert.equal(compare(rows.slice(0, 2), 0, gap).delta, 522.399);
+});
+
+test("the Amadeus adapter uses the chat clock and ignores unrelated or identifying data", () => {
+  // The downloadable upstream file also has other clock domains and prose.
+  const data = {
+    tts_trials: [{ first_audio_seconds: 1.2044915 }],
+    quality_checks: [{ asr_seconds: 5.6334 }],
+    e2e: { ...benchmark.e2e, prompt: "secret" },
+  };
+  const result = parse("\uFEFF" + JSON.stringify(data));
+  assert.equal(result.format, "Amadeus · Fish Audio");
+  assert.deepEqual(result.turns.map(turn => analyze(turn).duration), [3697.288, 3507.505, 3742.808]);
+  assert.deepEqual(trace(...result.turns).turns, result.turns);
+  assert.doesNotMatch(JSON.stringify(result), /secret|asr|audible|driver/);
+  assert.deepEqual(analyze(result.turns[0]), {
+    start: "chat_send",
+    end: "signal_write",
+    duration: 3697.288,
+    spans: [
+      { from: "chat_send", to: "sentence_ready", ms: 1910.055 },
+      { from: "sentence_ready", to: "tts_start", ms: 526.681 },
+      { from: "tts_start", to: "audio_ready", ms: 1089.643 },
+      { from: "audio_ready", to: "device_write", ms: 53.122 },
+      { from: "device_write", to: "signal_write", ms: 117.787 },
+    ],
+  });
+});
+
+test("missing points remain unknown and adjacent observations still bound the gap", () => {
+  const trial = { first_local_sentence_seconds: 0.9, fish_start_seconds: null, fish_first_audio_seconds: 1.2 };
+  const result = parse(JSON.stringify({ e2e: { trials: [trial] } }));
+  assert.match(result.warnings[0], /clock/);
+  const turn = result.turns[0];
+  assert.deepEqual(turn.events, { chat_send: 0, sentence_ready: 900, audio_ready: 1200 });
+  assert.deepEqual(analyze(turn).spans.at(-1), { from: "sentence_ready", to: "audio_ready", ms: 300 });
+});
+
+test("standalone trials and incompatible clocks cannot be silently treated as chat turns", () => {
+  assert.throws(() => parse('{"tts_trials":[{"first_audio_seconds":1.3}]}'), /different clock/);
+  assert.throws(() => parse('{"e2e":{"clock":"Other","trials":[{}]}}'), /chat.send/);
+  assert.throws(() => parse('{"e2e":{"trials":[{"fish_start_seconds":"0.1"}]}}'), /numbers/);
+  assert.throws(() => parse('{"e2e":{"trials":[{}]}}'), /two/);
+});
+
+test("interleaved Amadeus markers are grouped by sentence, never exposing raw identifiers", () => {
+  const a = "sentence_1_secretA";
+  const b = "sentence_1_secretB";
+  const result = parse([
+    "unrelated message",
+    marker("first_sentence_enqueued", 110.8, a) + " turn_id=secretC",
+    marker("first_sentence_enqueued", 234, b) + " turn_id=secretD",
+    marker("first_sentence_dequeued", 120, a),
+    marker("first_tts_enter", 130, a) + " stream=1",
+    marker("first_chunk_generated", 150, a) + " samples=444 cache=1",
+    marker("first_play", 258.1, b) + " lead_ms=10",
+    marker("first_play", 205, a) + " mode=s1_stream",
+    marker("first_play", 350, "sentence_2_secretE") + " mode=s2_stream",
+    "[LATENCY] stage=first_chunk_generated ms=100.0 turn_id=secret",
+    "[LATENCY] stage=first_sentence_early_cut ms=10.0",
+  ].join("\r\n"));
+  assert.equal(result.format, "Amadeus · LATENCY");
+  assert.deepEqual(result.turns, [
+    { id: "1", events: { llm_request: 0, enqueued: 110.8, dequeued: 120, tts_start: 130, audio_ready: 150, playback_marker: 205 } },
+    { id: "2", events: { llm_request: 0, enqueued: 234, playback_marker: 258.1 } },
+  ]);
+  assert.doesNotMatch(JSON.stringify(result), /secret/);
+  assert.match(result.warnings.join(" "), /cache/);
+  assert.match(result.warnings.join(" "), /Skipped 2/);
+});
+
+test("ambiguous or malformed log groups are skipped, never spliced into valid turns", () => {
+  const bad = [
+    marker("first_tts_enter", 10, "dup"),
+    marker("first_tts_enter", 10, "dup"),
+    marker("first_play", 100, "orphan"),
+    marker("first_tts_enter", "120ms", "malformed"),
+    marker("first_tts_enter", 40, "reverse"),
+    marker("first_chunk_generated", 30, "reverse"),
+  ].join("\n");
+  assert.throws(() => parse(bad), /No valid/);
+  const result = parse(bad + "\n" + marker("first_play", 105, "sentence_1_valid"));
+  assert.deepEqual(result.turns, [{ id: "1", events: { llm_request: 0, playback_marker: 105 } }]);
+  assert.match(result.warnings.join(" "), /Skipped 4/);
+});
+
+test("event order comes from the clock path, including ties and explicitly measured onset", () => {
+  const { turns } = trace({ id: "Turn-1", events: {
+    audible: 789.001, playback_marker: 620, signal_write: 620,
+    asr_final: 150, chat_send: 150, speech_end: 0, audio_ready: null,
+  } });
+  const out = analyze(turns[0]);
+  assert.equal(out.start, "speech_end");
+  assert.equal(out.end, "audible");
+  assert.deepEqual(out.spans.map(span => span.ms), [150, 0, 470, 0, 169.001]);
+});
+
+test("first voiced marker can precede a device write or follow submitted silence", () => {
+  for (const markerTime of [190, 210]) {
+    const events = { tts_start: 0, playback_marker: markerTime, device_write: 200 };
+    const out = analyze(trace({ events }).turns[0]);
+    assert.equal(out.spans[1].ms, 10);
+    assert.equal(out.end, markerTime > 200 ? "playback_marker" : "device_write");
+  }
+});
+
+test("invalid or incomplete clocks are rejected", () => {
+  for (const events of [
+    {}, { speech_end: 0 }, { tts_start: 10, audio_ready: 20 },
+    { chat_send: 0, tts_start: 10, audio_ready: 5 },
+    { chat_send: 0, asr_final: 3 }, { audio_ready: 0, device_write: -1 },
+    { chat_send: 0, audio_ready: "10" }, { chat_send: 0, first_token: 86400001 },
+    { chat_send: 0, first_token: true }, { chat_send: 0, first_tokn: 123 },
+  ]) assert.throws(() => trace({ events }));
+  assert.throws(() => analyze({ events: { speech_end: 0, asr_final: Infinity } }));
+  assert.throws(() => parse('{"version":1,"turns":[{"events":{"chat_send":0,"audio_ready":1e400}}]}'));
+});
+
+test("bad or oversized input produces safe errors without trace excerpts", () => {
+  const events = { llm_request: 0, first_token: 22 };
+  assert.throws(() => parse(""), /non-empty/);
+  assert.throws(() => parse('{"secret":'), error => !error.message.includes("secret"));
+  assert.throws(() => parse('{"version":2,"turns":[]}'), /version/);
+  assert.throws(() => trace({ id: "<secret>", events }), error => !error.message.includes("secret"));
+  assert.throws(() => trace({ id: "1", events }, { id: "1", events }), /repeats/);
+  assert.throws(() => trace(...Array(1001).fill({ events })), /batches/);
+  assert.throws(() => parse("é".repeat(maxBytes / 2 + 1)), /4 MiB/);
+});

@@ -1,0 +1,35 @@
+{
+  "date": "2026-09-17",
+  "e2e": {
+    "clock": "Cross-process time.perf_counter; immediately before chat.send to PortAudio write call. Browser click dispatch and acoustic loopback excluded.",
+    "trials": [
+      {
+        "attempt": 1,
+        "first_local_sentence_seconds": 1.910055,
+        "fish_start_seconds": 2.436736,
+        "fish_first_audio_seconds": 3.526379,
+        "first_device_write_seconds": 3.579501,
+        "first_signal_write_seconds": 3.697288,
+        "driver_output_latency_seconds": 0.09142857142857143
+      },
+      {
+        "attempt": 2,
+        "first_local_sentence_seconds": 1.16955,
+        "fish_start_seconds": 1.173832,
+        "fish_first_audio_seconds": 3.244255,
+        "first_device_write_seconds": 3.288057,
+        "first_signal_write_seconds": 3.507505,
+        "driver_output_latency_seconds": 0.09142857142857143
+      },
+      {
+        "attempt": 3,
+        "first_local_sentence_seconds": 1.508911,
+        "fish_start_seconds": 1.512937,
+        "fish_first_audio_seconds": 3.527632,
+        "first_device_write_seconds": 3.572265,
+        "first_signal_write_seconds": 3.742808,
+        "driver_output_latency_seconds": 0.09142857142857143
+      }
+    ]
+  }
+}

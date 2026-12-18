@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-__HASH__'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; connect-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Turngap · Voice latency inspector</title>
+  <style>/* STYLE */</style>
+</head>
+<body>
+  <svg aria-hidden="true" class="defs" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-open" viewBox="0 0 24 24"><path d="M3 19V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v1M3 19l3.4-8H23l-3 8a2 2 0 0 1-2 1H5a2 2 0 0 1-2-1Z"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12.5" height="13" rx="2"/><path d="M4 16H3V5a2 2 0 0 1 2-2h10v1"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 5v1"/></symbol>
+    <symbol id="i-lab" viewBox="0 0 24 24"><path d="M8 3h8m-6 0v7l-6 9q-.8 2 2 2h12q2.8 0 2-2l-6-9V3m-7 12h10"/></symbol>
+    <symbol id="i-bars" viewBox="0 0 24 24"><path d="M4 4v16h17M9 6h7m-7 5h11M9 16h4"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4v16l14-8Z" fill="currentColor"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 16v-5m0-3h.01"/></symbol>
+  </svg>
+  <header>
+    <div class="wrap nav">
+      <div class="brand">
+        <svg viewBox="0 0 36 36" width="34" height="34" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#365df6"/><path d="M7 16v4m5.5-10v16M18 6v24m5.5-17v10M29 16v4" stroke="white" stroke-linecap="round" stroke-width="3"/></svg>
+        Turngap
+      </div>
+      <span class="tagline">Voice latency inspector</span>
+      <div class="actions">
+        <span class="local"><svg><use href="#i-lock"/></svg>Local only</span>
+        <button id="export"><svg><use href="#i-save"/></svg>Export</button>
+        <button class="primary" id="open"><svg><use href="#i-open"/></svg>Open trace</button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <noscript>Turngap needs JavaScript enabled to inspect traces locally.</noscript>
+    <div class="heading">
+      <div><h1 id="title">Amadeus · Fish Audio</h1><p id="meta"></p></div>
+      <div class="tabs" role="group" aria-label="Choose trace">
+        <button id="benchmark"><svg><use href="#i-bars"/></svg>Benchmark</button>
+        <button id="lab"><svg><use href="#i-lab"/></svg>Delay lab</button>
+        <button id="custom" hidden>My trace</button>
+      </div>
+    </div>
+    <section id="controls" hidden aria-label="Simulated network timings">
+      <div><strong>Move the same delay</strong><p>Turn A waits while connecting. Turn B waits after sending text.</p></div>
+      <label class="range">Delay <input id="delay" type="range" min="0" max="800" value="200" step="10"><output id="amount" for="delay">200 ms</output></label>
+      <label class="check"><input id="boundaries" type="checkbox" checked>Show network events</label>
+    </section>
+    <p id="warning" role="status" hidden></p>
+    <section class="chart" aria-label="Turn timings">
+      <div class="overview">
+        <div>
+          <div class="route" id="route"></div>
+          <div class="reading"><span id="total"></span> <span id="unit">ms</span></div>
+        </div>
+        <div class="transport">
+          <button id="replay" aria-label="Replay timings"><svg><use href="#i-play"/></svg>Replay</button>
+          <label class="speed"><select id="speed" aria-label="Replay speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="5">5×</option></select><svg><use href="#i-down"/></svg></label>
+        </div>
+      </div>
+      <div class="plot" id="plot">
+        <div class="plot-row ruler"><div id="axis"></div></div>
+        <div id="tracks"></div>
+      </div>
+      <div id="legend" aria-label="Focus a stage"></div>
+    </section>
+    <div class="details">
+      <section class="sheet" aria-label="Selected turn">
+        <div class="section-title"><h2>Stage breakdown</h2><label class="turn-select"><select id="turn" aria-label="Selected turn"></select><svg><use href="#i-down"/></svg></label></div>
+        <div class="table-row table-head"><span>Interval</span><span>End time</span><span>Duration</span></div>
+        <div id="breakdown"></div>
+      </section>
+      <aside class="sheet" aria-label="Selected interval">
+        <div class="focus-head"><span class="kicker">Stage focus</span><button id="copy"><svg><use href="#i-copy"/></svg>Copy report</button></div>
+        <div id="focus"></div>
+        <div id="unknown"></div>
+      </aside>
+    </div>
+    <footer><span id="footnote"></span><button id="help"><svg><use href="#i-info"/></svg>Trace format</button></footer>
+  </main>
+  <dialog id="importer" aria-labelledby="dialog-title">
+    <div class="section-title"><h2 id="dialog-title">Open a trace</h2><button class="icon" aria-label="Close" data-close><svg><use href="#i-close"/></svg></button></div>
+    <p>Choose a local file or paste timings. Processing stays in this tab. Only open logs you trust.</p>
+    <input type="file" id="file" accept=".json,.log,.txt,application/json,text/plain" hidden>
+    <button id="choose"><svg><use href="#i-open"/></svg>Choose file or drop it here <small>JSON, LOG or TXT · up to 4 MiB</small></button>
+    <label for="paste">Paste a trace</label>
+    <textarea id="paste" rows="5" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Paste timing JSON or Amadeus [LATENCY] lines"></textarea>
+    <details id="format"><summary>Supported formats</summary>
+      <p>Use elapsed milliseconds from one clock per turn. Start at 0, include at least two events and omit unknown times.</p>
+      <pre id="example"></pre>
+      <button id="use-example">Try this example</button>
+      <p>Supported event keys</p><code id="keys"></code>
+      <p>Also accepts Amadeus Fish benchmark JSON with e2e.trials or sentence-specific [LATENCY] logs. The log clock starts at the LLM request. A playback marker does not confirm a successful write.</p>
+    </details>
+    <p id="error" role="alert" hidden></p>
+    <div class="dialog-foot"><button data-close>Cancel</button><button id="inspect" class="primary">Inspect trace</button></div>
+  </dialog>
+  <dialog id="clipboard" aria-label="Report"><h2>Timing report</h2><p>Select and copy the report below.</p><textarea id="report" spellcheck="false" readonly rows="12"></textarea><button data-close>Close</button></dialog>
+  <div id="drop" hidden>Drop a trace to inspect it locally</div>
+  <div id="notice" role="status"></div>
+  <script>/* CODE */</script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+node_modules/
+*.log
+*.wav
+*.mp3
+*.flac
+*.pcm
+.env*
+/local/
+/scratch/
+/traces/
+*.tmp
+.DS_Store
+Thumbs.db
