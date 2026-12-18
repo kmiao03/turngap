@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "synthetic": true,
+  "turns": [
+    {"id":"control-1","events":{"last_active_read":0,"virtual_write":132.375,"virtual_signal":173.616}},
+    {"id":"control-2","events":{"last_active_read":0,"virtual_write":131.248,"virtual_signal":173.741}},
+    {"id":"control-3","events":{"last_active_read":0,"virtual_write":132.607,"virtual_signal":174.746}},
+    {"id":"slow-response-1","events":{"last_active_read":0,"virtual_write":262.532,"virtual_signal":304.335}},
+    {"id":"slow-response-2","events":{"last_active_read":0,"virtual_write":286.887,"virtual_signal":329.916}},
+    {"id":"slow-response-3","events":{"last_active_read":0,"virtual_write":305.335,"virtual_signal":346.79}}
+  ]
+}

@@ -9,21 +9,47 @@
     return element;
   };
   const fmt = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-  const ms = x => x > 0 && x < 0.05 ? '<0.1' : fmt.format(x);
+  const fine = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 3 });
+  const ms = x => (x < 1 ? fine : fmt).format(x);
   const label = { ...Turngap.labels, chat_send: 'chat.send' };
-  const colors = ['#87a9ff', '#ffc477', '#54d9bc', '#ba9afe', '#ff99ab', '#82dcff', '#dbdf8c', '#bacce8'];
+  const colors = [
+    '#87a9ff', '#ffc477', '#54d9bc', '#ba9afe', '#ff99ab', '#82dcff', '#dbdf8c', '#bacce8',
+    '#efb3fa', '#a4d6a7', '#ffad86', '#7ec8dc', '#f6e188', '#fa8595', '#adb8ff', '#b2e3d8'
+  ];
   // Labels describe the measured interval, never infer unseen sub-stages.
   const known = {
+    'last_active_read:virtual_write': ['First virtual output', 0, 'From the last virtual read above 1% of full scale to the first block the virtual output accepted. That block can be silent. Intermediate work is unmeasured.'],
+    'last_active_read:virtual_signal': ['Virtual response', 2, 'Time between the last active virtual read and the first accepted virtual output above 1% of full scale. This measures activity at the software boundary only.'],
+    'last_active_read:llm_request': ['Input to model', 15, 'Time from the last active virtual read until the model request. This interval cannot isolate endpoint detection or recognition.'],
+    'audio_ready:virtual_write': ['Virtual output', 15, 'The virtual output accepted its first block after audio became available. The block can contain silence.'],
+    'virtual_write:virtual_signal': ['Virtual signal gap', 4, 'Time from the first accepted virtual write to the first accepted block exceeding 1% of full scale. This gap measures write timing. Neither event measures speaker output.'],
+    'virtual_write:playback_marker': ['Playback marker', 11, 'The software marker followed an accepted virtual write, which may have contained silence.'],
+    'playback_marker:virtual_write': ['Virtual output', 15, 'The software marker preceded acceptance of the first block by the virtual output.'],
+    'playback_marker:virtual_signal': ['Virtual signal', 12, 'Time from the software marker until the virtual output accepted a block exceeding 1% of full scale. Physical playback remains unmeasured.'],
     'speech_end:asr_final': ['Transcript wait', 5, 'Includes any endpoint detection and recognition work after the recorded end of speech.'],
     'llm_request:first_token': ['First token', 0, 'Time until the first observed token. Sentence completion can take longer.'],
+    'llm_request:first_text': ['First text', 0, 'Time to the first nonempty model text delta. One delta can contain multiple tokens.'],
+    'first_token:first_text': ['Text arrival', 7, 'Time between observing the first token and receiving nonempty model text.'],
+    'first_text:sentence_ready': ['Sentence completion', 5, 'The application received some text and then identified the first speakable sentence.'],
     'first_token:tts_start': ['Text to TTS', 1, 'Includes any remaining text generation, queueing and scheduling before TTS.'],
     'chat_send:sentence_ready': ['Sentence preparation', 0, 'Includes everything from sending the chat request to the first local sentence. Token generation is not timed separately.'],
     'sentence_ready:tts_start': ['Pre-request gap', 1, 'The sentence was ready, but the TTS request had yet to start. Queue and translation timings are missing.'],
-    'enqueued:dequeued': ['Queue wait', 1, 'Time this sentence spent in the measured queue.'],
+    'sentence_ready:enqueued': ['Queue submission', 6, 'Time from the first speakable sentence until it entered the TTS queue.'],
+    'enqueued:dequeued': ['Queue wait', 10, 'Time from queue entry until the scheduler took the sentence.'],
+    'enqueued:tts_dispatch': ['Wait to dispatch', 1, 'The Amadeus dispatch marker follows scheduler checks and grouping. Without a queue take timestamp, this interval cannot isolate queue wait.'],
+    'dequeued:tts_dispatch': ['Scheduling', 8, 'Time after the scheduler took the sentence and before dispatch. This can include waiting for a gate or grouping sentences.'],
+    'tts_dispatch:tts_start': ['Dispatch to TTS', 7, 'Time from dispatch until the local TTS worker entered synthesis.'],
     'dequeued:tts_start': ['TTS preparation', 3, 'Time between leaving the queue and entering synthesis.'],
+    'tts_start:provider_start': ['Local TTS setup', 9, 'Time from local synthesis entry until the application invoked the provider stream.'],
+    'provider_start:connect_start': ['Stream setup', 14, 'Time from invoking the provider stream until the client began opening a connection.'],
+    'provider_start:audio_ready': ['Provider stream', 2, 'Time from invoking the stream until the first decoded chunk returned. This can include client work and transport.'],
     'tts_start:audio_ready': ['Time to first audio', 2, 'The request includes setup and waiting for the first audio chunk. More timestamps are needed to separate them.'],
     'audio_ready:device_write': ['First write', 3, 'Time from the first audio chunk to the first device write. That write can contain silence.'],
     'device_write:signal_write': ['Signal gap', 4, 'Time between the first write and the first write containing signal. This measures write timing, not a waveform offset.'],
+    'device_write:playback_marker': ['Playback marker', 11, 'The software marker followed a device write. A successful first write may contain silence.'],
+    'playback_marker:device_write': ['First write return', 3, 'The application marked playback before the first write returned. The marker alone cannot establish write success.'],
+    'playback_marker:signal_write': ['Signal write', 12, 'Time from the software marker until the first successful non-silent write. Acoustic onset requires a separate measurement.'],
+    'playback_marker:write_failed': ['Signal write failed', 13, 'The write of the first voiced window raised an exception after the playback marker. The marker did not establish write success.'],
     'tts_start:connect_start': ['Request setup', 0, 'Time before starting the connection.'],
     'connect_start:connect_open': ['Connection', 1, 'Time spent opening the connection. The trace does not split transport and authentication.'],
     'connect_open:text_sent': ['Text submission', 3, 'Time between the connection opening and the client sending text.'],
@@ -156,7 +182,7 @@
     index = i;
     const row = active();
     focusKey = requested;
-    const target = spanByKey(row) ?? largest(row);
+    const target = spanByKey(row) ?? (row.end === 'write_failed' ? row.spans.at(-1) : largest(row));
     focusKey = key(target);
     $('turn').value = i;
     $('route').textContent = name(i) + '   ·   ' + label[row.start] + ' → ' + label[row.end];
@@ -178,7 +204,7 @@
       const interval = node('span', 'interval');
       interval.append(dot(s), path(s));
       line.append(interval, node('span', 'time', ms(trace.turns[i].events[s.to]) + ' ms'), node('b', '', ms(s.ms) + ' ms'));
-      line.title = s.ms + ' ms';
+      line.title = s.ms + ' ms · End time ' + trace.turns[i].events[s.to] + ' ms';
       for (const button of [legend, line]) {
         radio(button, key(s) === focusKey);
         button.onclick = () => select(i, key(s));
@@ -207,8 +233,11 @@
     if (key(s) === 'tts_start:audio_ready' && isFish()) {
       return 'Fish returned the first audio chunk after ' + ms(s.ms) + ' ms. The trace cannot separate connection setup, transport and synthesis.';
     }
-    if (s.to === 'playback_marker') {
+    if (s.to === 'playback_marker' && !known[key(s)]) {
       return 'A software marker was recorded. This alone cannot confirm a successful write or sound reaching the listener.';
+    }
+    if (s.to === 'write_failed' && !known[key(s)]) {
+      return 'The write of the first voiced window raised an exception. Earlier successful writes can contain silence. Acoustic onset remains unknown.';
     }
     if (key(s) === 'tts_start:audio_ready' && trace.format.includes('LATENCY')) {
       return 'This gap starts at local TTS entry. The first chunk can come from a cache, so this does not isolate provider latency.';
@@ -248,7 +277,10 @@
     const unknown = [];
     if (events.asr_final == null || events.speech_end == null) unknown.push('Input ASR');
     if (events.tts_start == null || events.audio_ready == null) unknown.push('TTS wait');
-    if (events.signal_write == null) unknown.push('Signal write');
+    if (events.signal_write == null && events.write_failed == null) {
+      const virtual = events.virtual_write != null || events.virtual_signal != null;
+      unknown.push(virtual ? 'Device signal write' : 'Signal write');
+    }
     if (events.audible == null) unknown.push('Audible onset');
     $('unknown').hidden = !unknown.length;
     $('unknown').replaceChildren(node('b', '', 'Unknown'), node('span', '', unknown.join('  ·  ')));

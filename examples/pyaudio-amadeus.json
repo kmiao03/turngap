@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "synthetic": true,
+  "turns": [
+    {"id":"control-1","events":{"last_active_read":0,"virtual_write":557.626,"virtual_signal":607.256}},
+    {"id":"control-2","events":{"last_active_read":0,"virtual_write":555.833,"virtual_signal":601.003}},
+    {"id":"control-3","events":{"last_active_read":0,"virtual_write":509.05,"virtual_signal":552.119}},
+    {"id":"slow-connect-1","events":{"last_active_read":0,"virtual_write":730.443,"virtual_signal":773.52}},
+    {"id":"slow-connect-2","events":{"last_active_read":0,"virtual_write":2128.283,"virtual_signal":2177.546}},
+    {"id":"slow-connect-3","events":{"last_active_read":0,"virtual_write":686.157,"virtual_signal":729.486}},
+    {"id":"slow-response-1","events":{"last_active_read":0,"virtual_write":725.599,"virtual_signal":768.269}},
+    {"id":"slow-response-2","events":{"last_active_read":0,"virtual_write":1371.202,"virtual_signal":1414.718}},
+    {"id":"slow-response-3","events":{"last_active_read":0,"virtual_write":727.297,"virtual_signal":771.096}}
+  ]
+}

@@ -4,11 +4,14 @@ For a reproducible bug report, keep the failing turn and a control with the same
 start and end events. Record elapsed milliseconds on one clock. Use local turn
 numbers and omit prompts, transcripts, audio and account identifiers.
 
+To **generate** an offline trace with an unmodified Amadeus checkout or Google's
+Gemini Live audio client, use the [virtual PyAudio probe](pyaudio.md).
+
 ## Amadeus · direct import
 
 Download the [published Fish benchmark](https://github.com/Code-Amadeus/Amadeus/blob/e27f274ce9394cac4234335c5ec516ced0dcdbe0/docs/fish_audio_benchmark_2026-09-17.json#L354-L393)
 and open the JSON file in Turngap. Only `e2e.trials` measures from `chat.send`
-to the first non-silent PortAudio write. The [standalone synthesis trials and ASR quality checks](https://github.com/Code-Amadeus/Amadeus/blob/e27f274ce9394cac4234335c5ec516ced0dcdbe0/docs/fish_audio_websocket.md#L109-L149)
+to the call to write the first non-silent PortAudio buffer. The [standalone synthesis trials and ASR quality checks](https://github.com/Code-Amadeus/Amadeus/blob/e27f274ce9394cac4234335c5ec516ced0dcdbe0/docs/fish_audio_websocket.md#L109-L149)
 use different clocks or inputs. These samples cannot establish a warmup benefit.
 
 For partial traces, extract first-sentence `[LATENCY]` lines with matching
@@ -26,7 +29,7 @@ Confirm that your build emits markers before depending on this path.
 | Amadeus stage | Turngap key |
 | --- | --- |
 | `first_sentence_enqueued` | `enqueued` |
-| `first_sentence_dequeued` | `dequeued` |
+| `first_sentence_dequeued` | `tts_dispatch` (can include checks and grouping after leaving the queue) |
 | `first_tts_enter` | `tts_start` (local entry, before request preparation) |
 | `first_chunk_generated` | `audio_ready` (possibly cached) |
 | `first_play` | `playback_marker` |

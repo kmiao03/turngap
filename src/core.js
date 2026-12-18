@@ -9,22 +9,29 @@
   const maxBytes = 4 * 1024 * 1024;
   const maxTurns = 1000;
   const labels = Object.freeze({
+    last_active_read: "Last active virtual read",
     speech_end: "Speech ended",
     asr_final: "Final transcript",
     chat_send: "Chat sent",
     llm_request: "LLM request",
     first_token: "First token",
+    first_text: "First text",
     sentence_ready: "Sentence ready",
     enqueued: "Enqueued",
     dequeued: "Dequeued",
+    tts_dispatch: "TTS dispatch",
     tts_start: "TTS start",
+    provider_start: "Provider start",
     connect_start: "Connection started",
     connect_open: "Connection open",
     text_sent: "Text sent",
     audio_ready: "First audio",
+    virtual_write: "First virtual write",
     device_write: "First device write",
     playback_marker: "Playback marker",
+    virtual_signal: "First virtual signal",
     signal_write: "First non-silent write",
+    write_failed: "Signal write failed",
     audible: "Audible onset",
   });
   const order = Object.keys(labels);
@@ -43,9 +50,16 @@
     if (keys.some(key => !Number.isFinite(events[key]) || events[key] < 0 || events[key] > 86400000)) {
       throw new Error(context + " needs numeric times from 0 to 86,400,000 ms.");
     }
-    if (keys.includes("playback_marker") && keys.includes("device_write")
-        && events.playback_marker < events.device_write) {
-      keys.splice(keys.indexOf("device_write"), 2, "playback_marker", "device_write");
+    if (keys.includes("write_failed") && (keys.includes("signal_write") || keys.includes("audible"))) {
+      throw new Error(context + " cannot have both a failed signal write and a successful output path.");
+    }
+    if (keys.includes("playback_marker")) {
+      const before = keys.findIndex(key => (key === "virtual_write" || key === "device_write")
+        && events.playback_marker < events[key]);
+      if (before !== -1) {
+        keys.splice(keys.indexOf("playback_marker"), 1);
+        keys.splice(before, 0, "playback_marker");
+      }
     }
     const result = {};
     let last;
@@ -150,7 +164,8 @@
 
   const stages = {
     first_sentence_enqueued: "enqueued",
-    first_sentence_dequeued: "dequeued",
+    // Amadeus emits this after scheduler gates and grouping, later than the queue take.
+    first_sentence_dequeued: "tts_dispatch",
     first_tts_enter: "tts_start",
     first_chunk_generated: "audio_ready",
     first_play: "playback_marker",

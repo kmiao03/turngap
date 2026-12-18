@@ -12,7 +12,15 @@
 2. Open **Delay lab** and uncheck **Show network events**. Both simulated turns take **360 ms**.
 3. Check it again. The extra **200 ms** appears during connection in A and after text submission in B. Move the slider to change the delay.
 
-The replay animates timestamps. It contains no audio. The benchmark ends at the first non-silent device write. Actual audible onset and input ASR remain unknown.
+The replay animates timestamps. It contains no audio. The benchmark ends at the call to write the first non-silent buffer. Actual audible onset and input ASR remain unknown.
+
+## Test a Python voice client
+
+**Can your client detect a 150 ms slowdown?** [Run the PyAudio check](docs/pyaudio.md) against Google's Gemini Live audio example or Amadeus. The probe supplies a synthetic microphone and accepts audio in memory inside one test process. No audio driver, microphone permission, API key or system audio change is needed.
+
+Both clients use the same blocking PyAudio backend. Each has a short scenario for replacing its online services. The trace shows the last active read, first output block and first block with signal. The difference between the latter two catches replies that start with silence. These times cannot identify a slow internal stage on their own.
+
+Preview the measured [Amadeus](examples/pyaudio-amadeus.json) or [Gemini](examples/pyaudio-gemini.json) results by opening the JSON in Turngap. Both use synthetic input and offline services.
 
 ## Inspect your own turn
 
@@ -46,11 +54,12 @@ Use **elapsed milliseconds from a single clock**. Omit events you didn't observe
 
 ## Develop
 
-Node.js 22+ is sufficient for the build and tests. Run these from the repository root.
+Use Node.js 22+ for the viewer. The optional audio tests use Python 3.12 and its standard library. Run these from the repository root.
 
 ```sh
 node tools/build.js
-node --test
+node --test "tests/*.test.js"
+python -B -m unittest discover -s tests
 node tools/experiment.js --delay 200 --out synthetic.json
 ```
 
