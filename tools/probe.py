@@ -1,4 +1,5 @@
-"""Run one trusted Python audio scenario with synthetic input in a fresh process."""
+"""Launch a trusted Python voice app with virtual PyAudio and measure one turn."""
+import _thread
 import argparse
 from contextlib import redirect_stderr, redirect_stdout
 import json
@@ -9,90 +10,212 @@ import subprocess
 import sys
 import sysconfig
 from tempfile import TemporaryDirectory
+from threading import Event, Thread
+import time
 
 
-def offline_guard(event, args):
-    # Detect common mistakes in a trusted fixture. Python hooks cannot sandbox native code.
-    if event in {"socket.connect", "socket.bind", "socket.sendto", "socket.getaddrinfo"}:
-        host = args[0] if event == "socket.getaddrinfo" else args[1][0]
-        if host not in ("127.0.0.1", "::1"):
-            raise PermissionError("Use a numeric loopback address for the offline peer")
+def audio_guard(event, args):
+    # Python hooks catch common mistakes in trusted apps. They cannot sandbox native code.
     if event in {"subprocess.Popen", "os.system", "os.startfile", "os.exec", "os.posix_spawn"}:
-        raise PermissionError("The offline probe does not launch child programs")
+        raise PermissionError("Turngap only supports a single Python process")
     if event == "import" and args[0].split(".")[0] in {
         "sounddevice", "soundcard", "_portaudio", "winsound", "pyaudiowpatch",
     }:
         raise ImportError("Only synthetic PyAudio is supported")
 
 
+def offline_guard(event, args):
+    if event in {"socket.connect", "socket.bind", "socket.sendto", "socket.getaddrinfo"}:
+        host = args[0] if event == "socket.getaddrinfo" else args[1][0]
+        if host not in ("127.0.0.1", "::1"):
+            raise PermissionError("Use a numeric loopback address for the offline peer")
+
+
+def save(probe, destination):
+    # Atomic handoff. Never include program output, exceptions or arguments.
+    partial = destination.with_suffix(".part")
+    partial.write_text(json.dumps(probe.result()), encoding="utf-8")
+    partial.replace(destination)
+
+
 def child():
-    # The parent gives us a clean working directory and isolated module search path.
-    purelib, platlib, root, wav, script, *args = sys.argv[2:]
-    sys.path.extend(dict.fromkeys((purelib, platlib)))
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    directory, target, *args = sys.argv[2:]
+    folder = Path(directory)
+    cfg = json.loads((folder / "launch.json").read_text(encoding="utf-8"))
+    sys.path.extend(cfg["packages"])
+    sys.path.insert(0, str(Path(__file__).parent))
     from virtual_audio import Probe
 
-    probe = Probe(wav or None)
+    probe = Probe(cfg["wav"])
     probe.install()
-    sys.addaudithook(offline_guard)
-    sys.path[:0] = [str(Path(script).parent), root]
-    sys.argv = [script, *args]
-    destination = Path.cwd() / "measurement.json"
-    # Do not mix application logs, prompts or transcripts into the trace.
+    sys.addaudithook(audio_guard)
+    if not cfg["live"]:
+        sys.addaudithook(offline_guard)
+    sys.path[:0] = list(dict.fromkeys([cfg["root"]] if cfg["module"] else
+                                      [str(Path(target).parent), cfg["root"]]))
+    sys.argv = [target, *args]
+    destination = folder / "measurement.json"
+    finished = Event()
+
+    def on_signal():
+        probe.signal.wait()
+        if finished.wait(0.15):
+            return  # Let short programs finish normally.
+        try:
+            save(probe, destination)
+        except RuntimeError:
+            (folder / "ambiguous").touch()
+        # Give asyncio and normal KeyboardInterrupt handlers time to unwind.
+        if not finished.is_set():
+            _thread.interrupt_main()
+
+    watcher = Thread(target=on_signal, daemon=True)
+    if cfg["first"]:
+        watcher.start()
     with open(os.devnull, "w") as sink, redirect_stdout(sink), redirect_stderr(sink):
         try:
-            runpy.run_path(script, run_name="__main__")
+            if cfg["module"]:
+                runpy.run_module(target, run_name="__main__", alter_sys=True)
+            else:
+                runpy.run_path(target, run_name="__main__")
+        except KeyboardInterrupt:
+            if not (destination.exists() or (folder / "ambiguous").exists()):
+                raise
         except SystemExit as exc:
             if exc.code:
-                raise RuntimeError("Scenario exited unsuccessfully") from None
-        result = probe.result()
-    with destination.open("x", encoding="utf-8") as f:
-        json.dump(result, f)
+                raise RuntimeError("Application exited unsuccessfully") from None
+        finally:
+            finished.set()
+    if cfg["first"] and probe.signal.is_set():
+        watcher.join()
+    if not destination.exists():
+        if probe.invalid:
+            (folder / "ambiguous").touch()
+        elif probe.read_ns is None:
+            (folder / "no-input").touch()
+        elif probe.signal_ns is None:
+            (folder / "no-output").touch()
+        else:
+            try:
+                save(probe, destination)
+            except RuntimeError:
+                (folder / "ambiguous").touch()
+                raise
 
 
-def run(script, root, args=(), wav=None, *, debug=False):
-    script = Path(script).resolve(strict=True)
+def wait_for_turn(process, folder, timeout, first):
+    deadline = time.monotonic() + timeout
+    while process.poll() is None:
+        if first and ((folder / "measurement.json").exists() or (folder / "ambiguous").exists()):
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                # Only this disposable child. Never attach to a running application.
+                process.kill()
+                process.wait()
+                print("Turngap stopped the test process after the shutdown grace period.", file=sys.stderr)
+            break
+        if time.monotonic() >= deadline:
+            raise RuntimeError("No complete turn before timeout. Check that the app starts listening.")
+        time.sleep(0.05)
+
+
+def run(script, root, args=(), wav=None, *, debug=False, module=False, first=False,
+        timeout=90, live=False, pass_env=(), here=False, hello=False):
+    target = str(script) if module else str(Path(script).resolve(strict=True))
     root = Path(root).resolve(strict=True)
-    source = str(Path(wav).resolve(strict=True)) if wav else ""
-    with TemporaryDirectory(prefix="turngap-") as home:
-        env = {k: v for k, v in os.environ.items()
-               if k.upper() in {"SYSTEMROOT", "WINDIR", "PATH"}}
-        env.update(HOME=home, USERPROFILE=home, LOCALAPPDATA=home, APPDATA=home,
-                   TMPDIR=home, TEMP=home, TMP=home, NO_PROXY="*", NETRC=os.devnull,
-                   PYTHON_DOTENV_DISABLED="1")
-        # A Windows venv launcher spawns another Python and may orphan it on timeout.
-        # Start the actual interpreter without site hooks, using only this env's packages.
+    source = str(Path(wav).resolve(strict=True)) if wav else None
+    with TemporaryDirectory(prefix="turngap-") as directory:
+        folder = Path(directory)
+        home = folder / "work"
+        home.mkdir()
+        launcher = Path(__file__).resolve()
+        if launcher.name == "__main__.py":  # self-contained turngap.pyz
+            launcher = launcher.parent
+            if hello:
+                from zipfile import ZipFile
+                with ZipFile(launcher) as bundle:
+                    (folder / "hello.wav").write_bytes(bundle.read("hello.wav"))
+                source = str(folder / "hello.wav")
+        elif hello:
+            source = str(launcher.parents[1] / "examples" / "hello.wav")
+        if live:
+            env = os.environ.copy()
+        else:
+            env = {k: v for k, v in os.environ.items() if k.upper() in {"SYSTEMROOT", "WINDIR", "PATH"}}
+            for key in pass_env:
+                if key not in os.environ:
+                    raise RuntimeError("An environment variable requested via --pass-env is missing")
+                env[key] = os.environ[key]
+            env.update(HOME=str(home), USERPROFILE=str(home), LOCALAPPDATA=str(home), APPDATA=str(home),
+                       TMPDIR=str(home), TEMP=str(home), TMP=str(home), NO_PROXY="*", NETRC=os.devnull,
+                       PYTHON_DOTENV_DISABLED="1")
+        cfg = dict(root=str(root), wav=source, module=module, first=first, live=live,
+                   packages=list(dict.fromkeys(sysconfig.get_path(k) for k in ("purelib", "platlib"))))
+        (folder / "launch.json").write_text(json.dumps(cfg), encoding="utf-8")
+        # Start the interpreter directly. A Windows venv launcher can orphan its worker on timeout.
         python = getattr(sys, "_base_executable", sys.executable) if os.name == "nt" else sys.executable
-        cmd = [python, "-I", "-B", "-S", str(Path(__file__).resolve()), "--child",
-               sysconfig.get_path("purelib"), sysconfig.get_path("platlib"),
-               str(root), source, str(script), *args]
-        result = subprocess.run(cmd, cwd=home, env=env, timeout=90, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=None if debug else subprocess.DEVNULL)
-        path = Path(home) / "measurement.json"
-        if result.returncode or not path.is_file():
-            raise RuntimeError("No valid turn. Use --debug locally to inspect the failure.")
+        cmd = [python, "-I", "-B", "-S", "-X", "utf8", str(launcher), "--child", directory, target, *args]
+        with subprocess.Popen(cmd, cwd=None if live or here else home, env=env, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=None if debug else subprocess.DEVNULL) as proc:
+            try:
+                wait_for_turn(proc, folder, timeout, first)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+        path = folder / "measurement.json"
+        if not path.is_file() or (not first and proc.returncode):
+            for marker, reason in (("no-input", "No active virtual microphone read."),
+                                   ("no-output", "No output block with signal."),
+                                   ("ambiguous", "Incomplete, mixed or overlapping audio.")):
+                if (folder / marker).exists():
+                    raise RuntimeError("No valid turn. " + reason)
+            raise RuntimeError("No valid turn. Use --debug locally to inspect the application failure.")
         return json.loads(path.read_text(encoding="utf-8"))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", help="Application import directory, defaults to the script directory")
-    parser.add_argument("--wav", help="One synthetic utterance as a mono PCM16 WAV")
+    parser.add_argument("--root", help="Extra application import directory")
+    stimulus = parser.add_mutually_exclusive_group()
+    stimulus.add_argument("--wav", help="Replace the bundled 'Hello there' with a synthetic mono PCM16 WAV")
+    stimulus.add_argument("--tone", action="store_true", help="Play the activity test tone instead of speech")
     parser.add_argument("--out", help="New trace path. Defaults to stdout.")
-    parser.add_argument("--debug", action="store_true", help="Show child traceback locally on failure")
-    parser.add_argument("script", type=Path, help="Trusted script that performs one blocking PyAudio turn")
-    parser.add_argument("args", nargs=argparse.REMAINDER)
+    parser.add_argument("--debug", action="store_true", help="Show child tracebacks locally")
+    parser.add_argument("--timeout", type=int, default=90, help="Deadline in seconds (default 90)")
+    parser.add_argument("--wait-exit", action="store_true", help="Let the script finish after the signal")
+    parser.add_argument("--here", action="store_true", help="Use current working directory instead of temporary storage")
+    parser.add_argument("--pass-env", action="append", default=[], metavar="NAME",
+                        help="Forward one named environment variable to an offline client")
+    parser.add_argument("--live", action="store_true",
+                        help="Use current directory, environment and network. The app may send data and incur charges.")
+    parser.add_argument("-m", "--module", action="store_true", help="Launch a module as in python -m")
+    parser.add_argument("target", help="Python script or module name")
+    parser.add_argument("args", nargs=argparse.REMAINDER, help="Arguments passed to the application")
     args = parser.parse_args()
+    if args.timeout <= 0:
+        parser.error("Use a positive deadline")
+    if args.out and os.path.lexists(args.out):
+        parser.error("Output already exists. Choose a new file.")
+    if args.live:
+        print("Live mode uses the app's normal environment and network. The app may send data and incur charges.",
+              file=sys.stderr)
     try:
-        turn = run(args.script, args.root or args.script.parent, args.args, args.wav, debug=args.debug)
+        root = args.root or (Path.cwd() if args.module else Path(args.target).parent)
+        turn = run(args.target, root, args.args, args.wav, debug=args.debug, module=args.module,
+                   first=not args.wait_exit, timeout=args.timeout, live=args.live, pass_env=args.pass_env,
+                   here=args.here, hello=not (args.tone or args.wav))
         trace = json.dumps({"version": 1, "synthetic": True, "turns": [turn]}, indent=2)
         if args.out:
             with open(args.out, "x", encoding="utf-8") as f:
                 print(trace, file=f)
+            print(f"First output {turn['events']['virtual_write']:.1f} ms   "
+                  f"First signal {turn['events']['virtual_signal']:.1f} ms   Saved {args.out}")
         else:
             print(trace)
-    except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
-        parser.error("Scenario timed out" if isinstance(exc, subprocess.TimeoutExpired) else str(exc))
+    except (RuntimeError, OSError) as exc:
+        parser.error(str(exc))
 
 
 if __name__ == "__main__":

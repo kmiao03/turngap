@@ -15,6 +15,12 @@ WIDTH = {paInt16: 2, paFloat32: 4}
 THRESHOLD = 0.01
 
 
+def get_format_from_width(width, unsigned=True):
+    if width != 2:
+        raise ValueError("Only 16-bit PCM WAV samples are supported")
+    return paInt16
+
+
 def stimulus(path=None):
     """Mono PCM16. A voiced test signal by default, or a synthetic WAV."""
     if path is not None:
@@ -40,6 +46,22 @@ def stimulus(path=None):
     if not any(abs(x) > 32768 * THRESHOLD for x in samples):
         raise ValueError("Input has no signal above the threshold")
     return rate, bytes((rate // 2) * 2) + samples.tobytes()
+
+
+def _adapt_stimulus(fixture, source_hz, target_hz):
+    """Linearly interpolate mono PCM16, keeping the half-second lead silent."""
+    if source_hz == target_hz:
+        return fixture
+    samples = memoryview(fixture).cast("h")[source_hz // 2:]
+    output = array("h", [0]) * (target_hz // 2)
+    count = max(1, round(len(samples) * target_hz / source_hz))
+    for frame in range(count):
+        # Locate each sample from the absolute frame number to avoid drift.
+        index, fraction = divmod(frame * source_hz, target_hz)
+        left = samples[index]
+        right = samples[min(index + 1, len(samples) - 1)]
+        output.append(round(left + (right - left) * fraction / target_hz))
+    return output.tobytes()
 
 
 def first_signal(data, fmt):
@@ -76,6 +98,12 @@ class Probe:
         with self.lock:
             if self.signal.is_set():
                 return
+            if self.reader is None or self.reader.cursor < self.reader.active_end:
+                # Some clients keep the sink warm by writing zeros during capture.
+                # An actual greeting or overlapping signal is ambiguous.
+                if offset is None:
+                    return
+                self.invalid = True
             if self.writer is None:
                 self.writer = stream
                 self.write_ns = self.clock()
@@ -100,7 +128,7 @@ class Probe:
                 "virtual_signal": round((self.signal_ns - self.read_ns) / 1e6, 3),
             }
             details = {
-                "input_hz": self.rate, "last_read_frames": self.read_frames,
+                "input_hz": self.reader.rate, "last_read_frames": self.read_frames,
                 "output_hz": self.writer.rate,
                 "output_format": "int16" if self.writer.fmt == paInt16 else "float32",
                 "silent_frames": self.silent_frames, "offset_in_signal_block": self.signal_offset,
@@ -117,11 +145,13 @@ class Probe:
             def __init__(self):
                 super().__init__(probe)
 
+        PyAudio.Stream = Stream
         module.PyAudio = PyAudio
         module.Stream = Stream
         module.paInt16, module.paFloat32 = paInt16, paFloat32
         module.paDirectSound = 1
         module.get_sample_size = WIDTH.__getitem__
+        module.get_format_from_width = get_format_from_width
         module.TURNGAP_VIRTUAL = True
         module.TURNGAP_SIGNAL = self.signal
         sys.modules["pyaudio"] = module
@@ -129,6 +159,8 @@ class Probe:
 
 class _Owner:
     """Expose only the two synthetic endpoints to device enumeration."""
+
+    get_format_from_width = staticmethod(get_format_from_width)
 
     def __init__(self, probe):
         self.probe = probe
@@ -173,8 +205,8 @@ class _Owner:
             raise OSError("No such device")
         if format not in WIDTH or not isinstance(rate, int) or not 8000 <= rate <= 96000:
             raise ValueError("Unsupported PCM format or rate")
-        if input and (format != paInt16 or rate != self.probe.rate):
-            raise ValueError("Input requires int16 at the stimulus rate")
+        if input and format != paInt16:
+            raise ValueError("Input requires int16 PCM")
         stream = Stream(self, rate, format, input, start)
         self.streams.add(stream)
         return stream
@@ -193,9 +225,12 @@ class Stream:
         self.cursor = 0
         if reading:
             # Each open plays the same fixture. A short calibration read only gets zeros.
-            samples = memoryview(self.probe.fixture).cast("h")
-            self.active_end = next(i + 1 for i in reversed(range(len(samples)))
-                                   if abs(samples[i]) > THRESHOLD * 32768)
+            self.fixture = _adapt_stimulus(self.probe.fixture, self.probe.rate, rate)
+            samples = memoryview(self.fixture).cast("h")
+            self.active_end = next((i + 1 for i in reversed(range(len(samples)))
+                                    if abs(samples[i]) > THRESHOLD * 32768), None)
+            if self.active_end is None:
+                raise ValueError("No input signal above the threshold at the requested rate")
 
     def is_active(self):
         return self.running
@@ -222,7 +257,7 @@ class Stream:
         if not isinstance(num_frames, int) or not 0 <= num_frames <= self.rate * 10:
             raise ValueError("Invalid input size")
         end = self.cursor + num_frames
-        block = self.probe.fixture[2 * self.cursor:2 * end].ljust(2 * num_frames, b"\0")
+        block = self.fixture[2 * self.cursor:2 * end].ljust(2 * num_frames, b"\0")
         active = first_signal(block, self.fmt) is not None
         self.probe.sleep(num_frames / self.rate)
         if not self.running:

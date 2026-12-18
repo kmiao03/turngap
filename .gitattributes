@@ -1,2 +1,4 @@
 * text=auto eol=lf
 *.png binary
+*.wav binary
+*.pyz binary

@@ -14,13 +14,19 @@
 
 The replay animates timestamps. It contains no audio. The benchmark ends at the call to write the first non-silent buffer. Actual audible onset and input ASR remain unknown.
 
-## Test a Python voice client
+## Launch your Python voice app
 
-**Can your client detect a 150 ms slowdown?** [Run the PyAudio check](docs/pyaudio.md) against Google's Gemini Live audio example or Amadeus. The probe supplies a synthetic microphone and accepts audio in memory inside one test process. No audio driver, microphone permission, API key or system audio change is needed.
+If you normally run `python app.py`, download [**turngap.pyz**](https://github.com/kmiao03/turngap/raw/refs/heads/main/turngap.pyz) and run this in the same Python environment.
 
-Both clients use the same blocking PyAudio backend. Each has a short scenario for replacing its online services. The trace shows the last active read, first output block and first block with signal. The difference between the latter two catches replies that start with silence. These times cannot identify a slow internal stage on their own.
+```sh
+python turngap.pyz --out turn.json app.py
+```
 
-Preview the measured [Amadeus](examples/pyaudio-amadeus.json) or [Gemini](examples/pyaudio-gemini.json) results by opening the JSON in Turngap. Both use synthetic input and offline services.
+Turngap feeds a synthetic **“Hello there”** into the app's PyAudio input, measures the first output block and the first block with signal, then stops the test process. Open `turn.json` in the viewer. No application edits, Turngap installation, virtual audio driver or recording needed.
+
+This works for trusted single-process clients that start listening on launch and use blocking mono PyAudio for input and output. The default run uses a temporary working directory, a reduced environment and loopback-only Python networking. **Cloud clients need explicit opt-in.** `--live` gives the app its usual working directory, credentials and network access. It can send data and incur charges.
+
+[Launch options and tested clients](docs/pyaudio.md) · [Amadeus traces](examples/pyaudio-amadeus.json) · [Gemini traces](examples/pyaudio-gemini.json)
 
 ## Inspect your own turn
 
@@ -63,6 +69,6 @@ python -B -m unittest discover -s tests
 node tools/experiment.js --delay 200 --out synthetic.json
 ```
 
-Edit `src/` and regenerate the checked-in `turngap.html`. The experiment runs on a virtual clock. Add `--coarse` to remove its intermediate observations. For the optional offline UI check, run `node tools/check-browser.js` with Playwright available and Chrome installed.
+Edit `src/` and regenerate the checked-in `turngap.html`. Rebuild the launcher with `python tools/build_probe.py` after editing its Python sources. The experiment runs on a virtual clock. Add `--coarse` to remove its intermediate observations. For the optional offline UI check, run `node tools/check-browser.js` with Playwright available and Chrome installed.
 
 The [sample](examples/amadeus-fish.json) contains only the dated clock description and three timing rows extracted from [Code-Amadeus/Amadeus](https://github.com/Code-Amadeus/Amadeus/blob/e27f274ce9394cac4234335c5ec516ced0dcdbe0/docs/fish_audio_benchmark_2026-09-17.json#L354-L393). Turngap is an independent project.

@@ -3,6 +3,7 @@ __pycache__/
 .pytest_cache/
 *.log
 *.wav
+!examples/hello.wav
 *.mp3
 *.flac
 *.pcm

@@ -1,8 +1,55 @@
-# Check a voice turn without a microphone
+# Launch a Python client with Turngap
 
-Turngap can run a trusted Python script against a synthetic microphone and an in-memory output. This is useful for testing a latency change in a client you can launch. It never attaches to an existing process.
+Download [turngap.pyz](../turngap.pyz) and use the same Python interpreter you normally use for the app. Tested on Windows with Python 3.12. The archive includes the [launcher](../tools/probe.py), [virtual audio backend](../tools/virtual_audio.py) and [synthetic speech](../examples/hello.wav). It has no third-party dependencies. Your application's own dependencies still apply.
 
-## What we measured
+| Usual command | Measure one turn |
+| --- | --- |
+| `python app.py` | `python turngap.pyz app.py` |
+| `python app.py --voice demo` | `python turngap.pyz --out turn.json app.py --voice demo` |
+| `python -m client.voice` | `python turngap.pyz -m client.voice` |
+
+Turngap options go **before** the script or module. The rest of the command goes to the app unchanged. Without `--out`, the launcher prints JSON. With `--out`, it prints a summary and creates a file you can open in [turngap.html](../turngap.html).
+
+## Choose how the app runs
+
+Start offline with a trusted test copy of the client. By default it gets a temporary home and working directory, a reduced environment, closed stdin and a 90-second deadline. The child blocks common alternative audio libraries, subprocesses and ordinary Python network calls outside numeric loopback addresses. It suppresses application output. Python hooks cannot contain arbitrary native code, prevent all file access or guarantee what an unfamiliar application does.
+
+- `--here` lets the client use the current directory for relative files. The app can write there.
+- `--pass-env NAME` forwards a named variable. Repeat for local service configuration. `--root DIR` adds an application import directory.
+- **`--live` passes the current directory and environment, including credentials, and allows network access.** Use this only if you intend to run a configured app against its normal services. The application can send synthetic audio and other data, execute actions and incur charges. Turngap does not supply a provider or sign you in.
+- `--timeout 120` changes the deadline in seconds. `--debug` shows unhandled tracebacks locally. They can contain sensitive details.
+- The default attempts to interrupt the launched process 150 ms after detecting the first output signal. If it stays open for another two seconds the launcher ends that test process. Use `--wait-exit` for a program that should finish its own work before the deadline. Turngap never attaches to a running app.
+
+## What counts as a turn
+
+Each input stream gets 500 ms of silence, a synthetic “Hello there” generated with [eSpeak NG](https://github.com/espeak-ng/espeak-ng) using its US English voice, then silence. The generator is unnecessary at runtime. Use `--wav custom.wav` for a different synthetic mono PCM16 utterance up to ten seconds, or `--tone` for the controlled activity test. Use synthetic input only.
+
+The client must start listening on its own and use **blocking mono PyAudio** for input and output within one Python process. PCM16 input adapts to the requested rate by linear interpolation. Match rates when fidelity matters. Output supports PCM16 and float32. Supported rates are 8–96 kHz. Callbacks, stereo, combined duplex streams, browser capture and native desktop launchers are outside this implementation.
+
+The clock starts when the last input block containing a sample above 1% of full scale in magnitude returns. The next events mark acceptance of the first nonempty output block after that input and the first block above the same threshold. If signal starts halfway through the first block, the timestamps coincide. The sample offset is stored separately. Reads and writes wait for the duration of their blocks to simulate pacing. These measurements describe software activity, with no physical playback.
+
+Silent warmup writes are ignored. A greeting during input, missing activity or ambiguous stream changes can invalidate a turn. A sound effect **after** input can still look like a reply. The trace cannot prove recognition, identify the speaker or explain a slow internal stage. It contains elapsed times, sample rates, format and frame counts. The viewer exports just numbered timestamps and the synthetic flag.
+
+## Direct launch checks
+
+| Unmodified entry point | What ran | What the test supplied |
+| --- | --- | --- |
+| [Jarvis record and play](https://github.com/Kshitij993/Jarvis/blob/f0754ba755cb0e1909edf0926ef0bf26e373c1a7/audio/record_and_play.py) | Script, 44.1 kHz record, WAV round trip, playback | Its own `--duration 2` argument |
+| [EMX audio utility](https://github.com/kevinjosethomas/EMX/blob/4c51db01cc703c40f07de773b82154991fe1a856/scripts/test_audio.py) | Module, 44.1 kHz record and playback | Its import directory |
+| [Google Gemini native audio](https://github.com/google-gemini/cookbook/blob/4236ed1d47fba0f47971193eeaf76c24cf31543e/quickstarts/Get_started_LiveAPI_NativeAudio.py) | Original script, installed Google SDK, WebSocket, 16 kHz input and 24 kHz output | Local protocol fixture in place of Google's service |
+
+The first two checks cover audio utilities only. The Gemini check used the actual client and SDK with a simulated service. The [test server](../tests/check_gemini.py) is separate from the downloadable launcher. To repeat it after fetching the Gemini checkout below, run these commands in a test environment.
+
+```sh
+python -m pip install google-genai==2.6.0 websockets==16.0 cryptography==51.0.1
+python -I -B tests/check_gemini.py
+```
+
+The server creates a temporary loopback TLS certificate and a dummy API key. It expects activity and two quiet input blocks before returning 40 ms of silence followed by signal. The test checks the received frame counts. It never contacts Google and does not change the system trust store.
+
+**Amadeus still needs a trigger.** Its [recognition handler](https://github.com/Code-Amadeus/Amadeus/blob/e27f274ce9394cac4234335c5ec516ced0dcdbe0/server/handlers/asr_handler.py#L114-L123) handles a client start request. A [wake flow](https://github.com/Code-Amadeus/Amadeus/blob/e27f274ce9394cac4234335c5ec516ced0dcdbe0/server/app.py#L1484-L1545) can also route recognition to chat when configured. Turngap cannot infer these actions from audio I/O. Our controlled Amadeus test below uses a separate scenario.
+
+## Controlled delay experiments
 
 We added 150 ms to local service fixtures and timed each unmodified client's path from its last active virtual input read to its first virtual output block with signal. Each cell is the median of three fresh processes on Windows with Python 3.12.14. Open either JSON file in Turngap to inspect the individual runs.
 
@@ -16,7 +63,7 @@ Both clients passed through the 40 ms silent lead-in. Amadeus submitted 1,764 si
 
 Two Amadeus delayed turns took 2,178 and 1,415 ms. Both remain in the sample. The excess preceded the first write. Its cause is unknown. Two earlier batches ended at harness timeouts and are excluded from this completed run. This small test establishes that the backend detects a delay at either boundary. It cannot estimate production latency or distinguish the two Fish delays.
 
-## Quick check with the Gemini Live client
+### Gemini Live with a replacement SDK client
 
 Use Python 3.12 and Git from the Turngap root. This example needs no Python packages. The checkout needs internet access once. The test runs offline.
 
@@ -31,7 +78,7 @@ Drop `local/first-check/gemini.json` on [turngap.html](../turngap.html). The sec
 
 The [upstream AudioLoop](https://github.com/google-gemini/cookbook/blob/4236ed1d47fba0f47971193eeaf76c24cf31543e/quickstarts/Get_started_LiveAPI_NativeAudio.py#L87-L179) runs its own capture, send, receive, queue and playback tasks. [The test peer](../tools/gemini_demo.py) replaces the Gemini SDK client, waits for two quiet blocks after activity and returns synthetic frames. No Google account or API key is involved.
 
-## Repeat with Amadeus
+### Amadeus with local service fixtures
 
 Use a fresh Python 3.12 virtual environment for Amadeus. Run the commands below with that environment's Python. Only the test environment needs the listed dependencies.
 
@@ -52,25 +99,3 @@ python -I -B tools/check_audio.py --app amadeus --repeat 3 --out local/second-ch
 The three audio timestamps alone cannot tell the last two causes apart. The scenario controls where the delay occurs. Use separate client events to diagnose an unknown regression.
 
 Omit `--app` to run both checkouts. Use a fresh output directory. Each turn runs in a new process. The checker rotates run order, stores individual turns grouped by condition, validates audio formats and silence lengths, then compares the medians against the control. Its ±40 ms tolerance is a smoke test. Scheduling and cold imports can produce outliers. The viewer compares a selected interval against all matching other turns, which is a different calculation.
-
-## Try a different script
-
-```sh
-python -I -B tools/probe.py --root path/to/imports --out local/turn.json path/to/scenario.py
-```
-
-Use a trusted, noninteractive script that completes one turn and exits. Its arguments go after the script name. If it already runs offline, no provider fixture is needed. Online services, initialization, authentication and shutdown conventions vary by application. Each example here has a separate scenario for those concerns. [The backend](../tools/virtual_audio.py) has no application-specific imports.
-
-- The default input is 500 ms of silence, 700 ms of harmonics at 16 kHz and trailing zeros. It exercises activity detection. For speech, put `--wav local/synthetic.wav` before the script name and use one synthetic mono PCM16 utterance at the client's input rate, up to ten seconds. Every new input stream starts at the quiet prefix.
-- Supported calls use **blocking mono streams**, PCM16 input and PCM16 or float32 output, 8–96 kHz. Separate input and output streams may run concurrently. Callback mode, stereo, full-duplex streams and resampling are unsupported.
-- PyAudio resolves to a module in the child process. Reads wait for the requested audio duration. Writes accept a validated block and wait for its duration before returning. This simple timing model supplies backpressure without simulating a particular sound card.
-- The clock starts when the last input block with any sample above 1% of full scale in magnitude returns. The next two events mark acceptance of the first nonempty output block and the first block above the same threshold. If signal starts halfway through the first block, the timestamps coincide. The sample offset is stored separately in `virtual_audio`. It is never added to elapsed time.
-- The probe rejects missing input or output activity, a response before the end of the input, and ambiguous stream changes before signal. It cannot tell speech from noise or a notification. Use one known input and one reply without other sound effects. Speech recognition, model timings, hardware writes and actual audible onset remain unknown.
-
-### Privacy boundary
-
-Use a clean checkout and a dedicated test environment. The launcher gives the child a temporary home and working directory, a reduced environment, no stdin and a 90-second deadline. Ordinary Python network calls are restricted to numeric loopback addresses. Common alternative audio imports and child process creation are blocked. The two scenarios need no credentials, audio installation, speaker or microphone.
-
-These are safeguards for trusted test code. Python hooks cannot contain arbitrary native code or prevent every filesystem access. Review any new script for other audio libraries, network clients and configuration files before running it. A supplied WAV goes to the target application. Use synthetic input only.
-
-By default the probe suppresses app output and exports elapsed times, sample rates, format and frame counts. `--debug` can expose traceback details locally on error. The checker enables it for the two fixtures. The viewer's export keeps just numbered timestamps and the synthetic flag. No audio is embedded.
