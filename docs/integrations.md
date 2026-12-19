@@ -4,15 +4,41 @@ For a reproducible bug report, keep the failing turn and a control with the same
 start and end events. Record elapsed milliseconds on one clock. Use local turn
 numbers and omit prompts, transcripts, audio and account identifiers.
 
-To **generate** an offline trace with an unmodified Amadeus checkout or Google's
-Gemini Live audio client, use the [virtual PyAudio probe](pyaudio.md).
+To **generate** an offline trace, follow the [Amadeus scenario](pyaudio.md#amadeus-with-local-service-fixtures)
+or the [Gemini Live scenario](pyaudio.md#gemini-live-with-a-replacement-sdk-client).
+Amadeus requires a trigger. Starting its desktop app through the generic launcher alone won't start a conversation.
 
-## Amadeus · direct import
+## Amadeus
 
-Download the [published Fish benchmark](https://github.com/Code-Amadeus/Amadeus/blob/e27f274ce9394cac4234335c5ec516ced0dcdbe0/docs/fish_audio_benchmark_2026-09-17.json#L354-L393)
-and open the JSON file in Turngap. Only `e2e.trials` measures from `chat.send`
+### Try the published benchmark
+
+Open `turngap.html` and choose **Benchmark**. Turn 01 waited 526.7 ms between the
+first sentence and the start of Fish. Click the **Turn 02** label to see the
+same interval take 4.3 ms. The trace does not time text submission to the provider.
+
+To import the full source file, save the [published Fish JSON](https://raw.githubusercontent.com/Code-Amadeus/Amadeus/e27f274ce9394cac4234335c5ec516ced0dcdbe0/docs/fish_audio_benchmark_2026-09-17.json)
+and choose **Open trace**. Only `e2e.trials` measures from `chat.send`
 to the call to write the first non-silent PortAudio buffer. The [standalone synthesis trials and ASR quality checks](https://github.com/Code-Amadeus/Amadeus/blob/e27f274ce9394cac4234335c5ec516ced0dcdbe0/docs/fish_audio_websocket.md#L109-L149)
-use different clocks or inputs. These samples cannot establish a warmup benefit.
+use different clocks or inputs. Input recognition, write completion and audible onset are unknown. These samples cannot establish a warmup benefit.
+
+### Inspect one turn from your own installation
+
+If you already have a local [runtime snapshot](https://github.com/Code-Amadeus/Amadeus/blob/e27f274ce9394cac4234335c5ec516ced0dcdbe0/server/runtime_status.py#L186),
+keep the raw snapshot private. Look in `turn_decision_shadow.recent` for **one** turn
+whose [timing](https://github.com/Code-Amadeus/Amadeus/blob/e27f274ce9394cac4234335c5ec516ced0dcdbe0/server/turn_decision_shadow.py#L1296-L1307)
+uses `process_monotonic`. In its `timing.elapsed_ms`, subtract `first_sentence_enqueued`
+from `first_audio_write_completed`. Skip missing, reversed or cross-turn values.
+This measures enqueue to the first completed write, which can contain silence.
+
+For example, 950 ms minus 600 ms gives 350 ms. Paste this synthetic example into
+**Open trace**. For your own data, replace 350 with the difference and remove
+`"synthetic":true,`. Keep the original snapshot out of the viewer.
+
+```json
+{"version":1,"synthetic":true,"turns":[{"events":{"enqueued":0,"device_write":350}}]}
+```
+
+### Import existing latency markers
 
 For partial traces, extract first-sentence `[LATENCY]` lines with matching
 `id` values from one run. Try the [synthetic log](../examples/amadeus-markers.txt)

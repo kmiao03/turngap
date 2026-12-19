@@ -10,7 +10,7 @@ Run `python turngap.pyz --demo --out demo.json` to measure the bundled client fi
 | `python app.py --voice demo` | `python turngap.pyz --out turn.json app.py --voice demo` |
 | `python -m client.voice` | `python turngap.pyz -m client.voice` |
 
-Turngap options go **before** the script or module. The rest of the command goes to the app unchanged. Without `--out`, the launcher prints JSON. With `--out`, it prints a summary and creates a file you can open in [turngap.html](../turngap.html).
+Turngap options go **before** the script or module. The rest of the command goes to the app unchanged. Without `--out`, the launcher prints JSON. With `--out`, choose a new filename in an existing directory. The launcher prints a summary and creates a file you can open in [turngap.html](../turngap.html).
 
 ## Choose how the app runs
 
@@ -30,7 +30,9 @@ The client must start listening on its own and use **blocking mono PyAudio** for
 
 The clock starts when the last input block containing a sample above 1% of full scale in magnitude returns. The next events mark acceptance of the first nonempty output block after that input and the first block above the same threshold. If signal starts halfway through the first block, the timestamps coincide. The sample offset is stored separately. Reads and writes wait for the duration of their blocks to simulate pacing. These measurements describe software activity, with no physical playback.
 
-Silent warmup writes are ignored. A greeting during input, missing activity or ambiguous stream changes can invalidate a turn. A sound effect **after** input can still look like a reply. The trace cannot prove recognition, identify the speaker or explain a slow internal stage. It contains elapsed times, sample rates, format and frame counts. The viewer exports just numbered timestamps and the synthetic flag.
+**Leading quiet audio** measures samples separately. For example, a single 16 kHz block with 4,000 quiet frames followed by a tone has 250 ms of quiet audio even when the two write timestamps coincide. The viewer computes `1000 * (silent_frames + offset_in_signal_block) / output_hz` from the original trace. Adding that duration to the elapsed time can double-count the same delay.
+
+Silent warmup writes are ignored. A greeting during input, missing activity or ambiguous stream changes can invalidate a turn. A sound effect **after** input can still look like a reply. The trace cannot prove recognition, identify the speaker or explain a slow internal stage. It contains elapsed times, sample rates, format and frame counts. **Copy report** includes the quiet duration when available. **Export** keeps just numbered timestamps and the synthetic flag.
 
 ## Direct launch checks
 
@@ -61,6 +63,8 @@ We added 150 ms to local service fixtures and timed each unmodified client's pat
 | Amadeus · Fish reply | 601.0 ms | 771.1 ms | +170.1 ms |
 | [Gemini Live](../examples/pyaudio-gemini.json) · peer reply | 173.7 ms | 329.9 ms | +156.2 ms |
 
+In the saved Amadeus trace, turns 01–03 are controls, 04–06 delay the handshake and 07–09 delay the reply. The table uses medians calculated separately for each condition. The viewer compares the selected turn with all other matching turns across conditions.
+
 Both clients passed through the 40 ms silent lead-in. Amadeus submitted 1,764 silent frames at 44.1 kHz in float32. Gemini submitted 960 at 24 kHz in PCM16. Input reads spanned 32 ms and 64 ms respectively. The fixtures use different endpoint rules, so comparing absolute client speeds would be misleading.
 
 Two Amadeus delayed turns took 2,178 and 1,415 ms. Both remain in the sample. The excess preceded the first write. Its cause is unknown. Two earlier batches ended at harness timeouts and are excluded from this completed run. This small test establishes that the backend detects a delay at either boundary. It cannot estimate production latency or distinguish the two Fish delays.
@@ -82,11 +86,13 @@ The [upstream AudioLoop](https://github.com/google-gemini/cookbook/blob/4236ed1d
 
 ### Amadeus with local service fixtures
 
-Use a fresh Python 3.12 virtual environment for Amadeus. Run the commands below with that environment's Python. Only the test environment needs the listed dependencies.
+For a quick look, open [the saved Amadeus turns](../examples/pyaudio-amadeus.json) from the extracted Turngap folder in the viewer. To generate new turns, use the scenario below. Starting `main.py` or `server.app` through the generic launcher won't trigger a conversation.
+
+Start in the Turngap root with Git and a fresh Python 3.12 virtual environment. The checkout and dependency install need internet access. The test itself uses only loopback connections. Choose unused checkout and output paths. If you already have Amadeus elsewhere, leave that installation alone.
 
 ```sh
 git clone --filter=blob:none --no-checkout https://github.com/Code-Amadeus/Amadeus.git local/amadeus
-git -C local/amadeus sparse-checkout set asr characters config core llm schemas server tts vendor vts
+git -C local/amadeus sparse-checkout set asr characters config core llm schemas server tools tts vendor vts
 git -C local/amadeus checkout --detach e27f274ce9394cac4234335c5ec516ced0dcdbe0
 python -m pip install --only-binary=:all: -r tools/amadeus-requirements.txt
 python -I -B tools/check_audio.py --app amadeus --repeat 3 --out local/second-check
@@ -100,4 +106,4 @@ python -I -B tools/check_audio.py --app amadeus --repeat 3 --out local/second-ch
 
 The three audio timestamps alone cannot tell the last two causes apart. The scenario controls where the delay occurs. Use separate client events to diagnose an unknown regression.
 
-Omit `--app` to run both checkouts. Use a fresh output directory. Each turn runs in a new process. The checker rotates run order, stores individual turns grouped by condition, validates audio formats and silence lengths, then compares the medians against the control. Its ±40 ms tolerance is a smoke test. Scheduling and cold imports can produce outliers. The viewer compares a selected interval against all matching other turns, which is a different calculation.
+Open `local/second-check/amadeus.json` in the viewer. Omit `--app` to run both checkouts. Use a fresh output directory. Each turn runs in a new process. The checker rotates run order, stores individual turns grouped by condition, validates audio formats and silence lengths, then compares the medians against the control. Its ±40 ms tolerance is a smoke test. Scheduling and cold imports can produce outliers.
