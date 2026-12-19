@@ -1,12 +1,12 @@
 # Turngap
 
-**Where does your voice app spend the pause before it replies?** Turngap measures how long a Python voice client takes to write its first audio block and how much longer it takes to write one with a signal.
+Turngap is a local latency debugger for voice apps. It measures **when your app first writes audio** and **when it first writes a non-silent block**. Compare the two in an offline viewer or open a timing trace you already have.
 
 [**Download the offline viewer**](https://github.com/kmiao03/turngap/raw/refs/heads/main/turngap.html) · [**Download the Python launcher**](https://github.com/kmiao03/turngap/raw/refs/heads/main/turngap.pyz) · [Compatibility](docs/pyaudio.md)
 
 ![Turngap replays two replies. Turn 01 waits 402 ms before its first write. Turn 02 writes after 81 ms, then takes another 360 ms to send a block with signal.](docs/demo.gif)
 
-In this demo, the first write got **321 ms faster**. The first non-silent block arrived just **2 ms sooner**. If your dashboard stops the clock at the first write, it misses the silence.
+In this demo, Turn 02 writes its first block **321 ms earlier** than Turn 01. Its first non-silent block arrives just **2 ms earlier**. If your dashboard stops the clock at the first write, it misses the silence.
 
 ## Try it in 10 seconds
 
@@ -28,7 +28,7 @@ python turngap.pyz --demo --out demo.json
 
 Drop `demo.json` into the viewer. The command runs two synthetic turns on your machine, so the numbers will vary slightly.
 
-If your app normally starts with `python app.py`, use its usual Python environment and run
+To test your own app, add Turngap to its usual launch command. For example, `python app.py` becomes
 
 ```sh
 python turngap.pyz --out turn.json app.py
