@@ -2,7 +2,7 @@
 
 Turngap is a local latency debugger for voice apps. It measures **when your app first writes audio** and **when it first writes a non-silent block**. Compare the two in an offline viewer or open a timing trace you already have.
 
-[**Download the offline viewer**](https://github.com/kmiao03/turngap/raw/refs/heads/main/turngap.html) · [**Download the Python launcher**](https://github.com/kmiao03/turngap/raw/refs/heads/main/turngap.pyz) · [Compatibility](docs/pyaudio.md)
+[**Download Turngap (.zip)**](https://github.com/kmiao03/turngap/archive/refs/heads/main.zip) · [Python launcher only](https://github.com/kmiao03/turngap/raw/refs/heads/main/turngap.pyz) · [Compatibility](docs/pyaudio.md)
 
 ![Turngap replays two replies. Turn 01 waits 402 ms before its first write. Turn 02 writes after 81 ms, then takes another 360 ms to send a block with signal.](docs/demo.gif)
 
@@ -10,7 +10,7 @@ In this demo, Turn 02 writes its first block **321 ms earlier** than Turn 01. It
 
 ## Try it in 10 seconds
 
-Save [`turngap.html`](https://github.com/kmiao03/turngap/raw/refs/heads/main/turngap.html) and open it in a browser. If you see source code, use **Save link as** and keep the `.html` extension. No installation or server needed.
+Extract the [ZIP](https://github.com/kmiao03/turngap/archive/refs/heads/main.zip) and double-click **`turngap.html`**. No installation or server needed. For just the viewer, right-click [this file](https://github.com/kmiao03/turngap/raw/refs/heads/main/turngap.html) and choose **Save link as**.
 
 1. Click **Replay** to watch the two turns line up.
 2. Select the pink segment in **Turn 02** to compare time spent waiting for signal.
