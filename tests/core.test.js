@@ -30,19 +30,34 @@ test("the Amadeus adapter uses the chat clock and ignores unrelated or identifyi
   assert.equal(result.format, "Amadeus · Fish Audio");
   assert.deepEqual(result.turns.map(turn => analyze(turn).duration), [3697.288, 3507.505, 3742.808]);
   assert.deepEqual(trace(...result.turns).turns, result.turns);
+  assert.deepEqual(parse(exportTrace(result)).turns, result.turns);
   assert.doesNotMatch(JSON.stringify(result), /secret|asr|audible|driver/);
   assert.deepEqual(analyze(result.turns[0]), {
     start: "chat_send",
-    end: "signal_write",
+    end: "signal_write_call",
     duration: 3697.288,
     spans: [
       { from: "chat_send", to: "sentence_ready", ms: 1910.055 },
       { from: "sentence_ready", to: "tts_start", ms: 526.681 },
       { from: "tts_start", to: "audio_ready", ms: 1089.643 },
-      { from: "audio_ready", to: "device_write", ms: 53.122 },
-      { from: "device_write", to: "signal_write", ms: 117.787 },
+      { from: "audio_ready", to: "device_write_call", ms: 53.122 },
+      { from: "device_write_call", to: "signal_write_call", ms: 117.787 },
     ],
   });
+});
+
+test("a first non-silent call can precede device return, follow silence, or fail", () => {
+  const base = { audio_ready: 0, playback_marker: 1, device_write_call: 2 };
+  for (const at of [2, 8]) {
+    const events = { ...base, device_write: 5, signal_write_call: at, signal_write: 10 };
+    const [turn] = trace({ events }).turns;
+    assert.deepEqual(Object.values(turn.events), [0, 1, 2, Math.min(5, at), Math.max(5, at), 10]);
+    assert.equal(analyze(turn).end, "signal_write");
+  }
+  const failed = trace({ events: { ...base, signal_write_call: 2, write_failed: 3 } });
+  assert.equal(analyze(failed.turns[0]).end, "write_failed");
+  assert.throws(() => trace({ events: { ...base, signal_write_call: 1 } }), /before/);
+  assert.throws(() => trace({ events: { ...base, signal_write_call: 7, signal_write: 6 } }), /before/);
 });
 
 test("missing points remain unknown and adjacent observations still bound the gap", () => {
@@ -95,6 +110,31 @@ test("an Amadeus dispatch marker alone cannot isolate queue wait", () => {
   const row = analyze(log.turns[0]);
   assert.deepEqual(row.spans.at(-1), { from: "enqueued", to: "tts_dispatch", ms: 65 });
   assert.equal(log.turns[0].events.dequeued, undefined);
+});
+
+test("synthetic log fixtures stay labeled through export", () => {
+  const text = require("node:fs").readFileSync(require.resolve("../examples/amadeus-markers.txt"), "utf8");
+  assert.equal(parse(exportTrace(parse(text))).synthetic, true);
+  assert.equal(parse(text.slice(text.indexOf("[LATENCY]"))).synthetic, false);
+});
+
+test("a zero write gap can contain quiet samples, kept separate from elapsed time", () => {
+  const events = { last_active_read: 0, virtual_write: 70, virtual_signal: 70 };
+  const virtual_audio = { output_hz: 16000, silent_frames: 0, offset_in_signal_block: 4000, text: "private" };
+  const result = trace({ events, virtual_audio });
+  assert.deepEqual(result.turns[0].quietAudio, { totalMs: 250, inBlockMs: 250 });
+  assert.equal(analyze(result.turns[0]).spans[1].ms, 0);
+  assert.doesNotMatch(JSON.stringify(result), /private/);
+  assert.deepEqual(parse(exportTrace(result)).turns, [{ id: "1", events }]);
+  const other = trace({ events: { ...events, virtual_signal: 600 },
+    virtual_audio: { output_hz: 44100, silent_frames: 22528, offset_in_signal_block: 70 } });
+  assert.deepEqual(other.turns[0].quietAudio, { totalMs: 512.426, inBlockMs: 1.587 });
+  for (const bad of [{ output_hz: 0 }, { silent_frames: -1 }, { offset_in_signal_block: "secret" },
+                     { silent_frames: 1e12 }, { output_hz: 48000.5 }, { offset_in_signal_block: null }]) {
+    const [row] = trace({ events, virtual_audio: { ...virtual_audio, ...bad } }).turns;
+    assert.equal(row.quietAudio, undefined);
+  }
+  assert.equal(trace({ events: { tts_start: 0, audio_ready: 1 }, virtual_audio }).turns[0].quietAudio, undefined);
 });
 
 test("virtual audio stays separate from speech, physical delivery and acoustic onset", () => {

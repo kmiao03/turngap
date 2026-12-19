@@ -33,7 +33,7 @@
     'first_text:sentence_ready': ['Sentence completion', 5, 'The application received some text and then identified the first speakable sentence.'],
     'first_token:tts_start': ['Text to TTS', 1, 'Includes any remaining text generation, queueing and scheduling before TTS.'],
     'chat_send:sentence_ready': ['Sentence preparation', 0, 'Includes everything from sending the chat request to the first local sentence. Token generation is not timed separately.'],
-    'sentence_ready:tts_start': ['Pre-request gap', 1, 'The sentence was ready, but the TTS request had yet to start. Queue and translation timings are missing.'],
+    'sentence_ready:tts_start': ['Wait for TTS', 1, 'Time from sentence readiness to the start of local synthesis work. Queue and translation timings are missing.'],
     'sentence_ready:enqueued': ['Queue submission', 6, 'Time from the first speakable sentence until it entered the TTS queue.'],
     'enqueued:dequeued': ['Queue wait', 10, 'Time from queue entry until the scheduler took the sentence.'],
     'enqueued:tts_dispatch': ['Wait to dispatch', 1, 'The Amadeus dispatch marker follows scheduler checks and grouping. Without a queue take timestamp, this interval cannot isolate queue wait.'],
@@ -43,7 +43,9 @@
     'tts_start:provider_start': ['Local TTS setup', 9, 'Time from local synthesis entry until the application invoked the provider stream.'],
     'provider_start:connect_start': ['Stream setup', 14, 'Time from invoking the provider stream until the client began opening a connection.'],
     'provider_start:audio_ready': ['Provider stream', 2, 'Time from invoking the stream until the first decoded chunk returned. This can include client work and transport.'],
-    'tts_start:audio_ready': ['Time to first audio', 2, 'The request includes setup and waiting for the first audio chunk. More timestamps are needed to separate them.'],
+    'tts_start:audio_ready': ['Time to first audio', 2, 'Time from local TTS start to the first audio chunk. More timestamps are needed to separate setup from provider work.'],
+    'audio_ready:device_write_call': ['First write call', 3, 'Time from the first audio chunk until the app called the device with its first block. That block can contain silence.'],
+    'device_write_call:signal_write_call': ['Signal gap', 4, 'Time between the first write call and the first call with signal. Neither timestamp confirms a successful write or audible playback.'],
     'audio_ready:device_write': ['First write', 3, 'Time from the first audio chunk to the first device write. That write can contain silence.'],
     'device_write:signal_write': ['Signal gap', 4, 'Time between the first write and the first write containing signal. This measures write timing, not a waveform offset.'],
     'device_write:playback_marker': ['Playback marker', 11, 'The software marker followed a device write. A successful first write may contain silence.'],
@@ -122,7 +124,7 @@
     $('footnote').textContent = source === 'demo'
       ? 'Recorded with python turngap.pyz --demo. Replay shows timing only. No sound will play.'
       : source === 'benchmark'
-      ? 'Amadeus public timings. The clock starts at chat.send and excludes acoustic playback.'
+      ? 'Amadeus public timings from chat.send to a PortAudio write call. Write completion and audible playback are unknown.'
       : source === 'lab' ? 'Synthetic delays on a virtual clock. No network or audio device involved.'
       : 'Local trace. Export includes only numbered turns and their event times.';
     $('turn').replaceChildren(...trace.turns.map((turn, i) => {
@@ -206,6 +208,16 @@
     $('turn').value = i;
     $('route').textContent = name(i) + '   ·   ' + label[row.start] + ' → ' + label[row.end];
     $('total').textContent = ms(row.duration);
+    const audio = trace.turns[i].quietAudio;
+    const note = $('quiet-audio');
+    note.hidden = !audio;
+    if (audio) {
+      const detail = audio.inBlockMs
+        ? ms(audio.inBlockMs) + ' ms of that audio is inside the first block with signal.'
+        : 'The first block with signal starts above the activity threshold.';
+      note.replaceChildren(node('strong', '', 'Leading quiet audio · ' + ms(audio.totalMs) + ' ms'),
+        node('p', '', detail + ' Sample duration is separate from elapsed time.'));
+    }
     for (const [j, track] of Array.from($('tracks').children).entries()) {
       track.classList.toggle('active', i === j);
       radio(track.firstElementChild, i === j);
@@ -247,7 +259,7 @@
       if (key(s) === 'text_sent:audio_ready') return 'Turn B waits an extra ' + $('delay').value + ' ms for audio after sending text. Turn A spends that time opening the connection.';
     }
     if (isFish() && key(s) === 'sentence_ready:tts_start') {
-      return 'The first sentence was ready. Check queue and translation timestamps to explain the remaining wait before the Fish request.';
+      return 'The first sentence was ready. Check queue and translation timestamps to explain the wait before Fish started. The trace does not time text submission.';
     }
     if (key(s) === 'tts_start:audio_ready' && isFish()) {
       return 'Fish returned the first audio chunk after ' + ms(s.ms) + ' ms. The trace cannot separate connection setup, transport and synthesis.';
@@ -298,7 +310,7 @@
     if (events.tts_start == null || events.audio_ready == null) unknown.push('TTS wait');
     if (events.signal_write == null && events.write_failed == null) {
       const virtual = events.virtual_write != null || events.virtual_signal != null;
-      unknown.push(virtual ? 'Device signal write' : 'Signal write');
+      unknown.push(events.signal_write_call != null ? 'Write completion' : virtual ? 'Device signal write' : 'Signal write');
     }
     if (events.audible == null) unknown.push('Audible onset');
     $('unknown').hidden = !unknown.length;
@@ -344,6 +356,7 @@
       'Turngap · ' + (trace.synthetic ? 'Synthetic data' : trace.format) + ' · ' + name(index),
       label[row.start] + ' → ' + label[row.end] + ' = ' + row.duration + ' ms',
       ...row.spans.map(s => path(s) + '  ' + s.ms + ' ms'),
+      ...($('quiet-audio').hidden ? [] : [$('quiet-audio').innerText]),
       ...($('unknown').hidden ? [] : ['Unknown · ' + $('unknown').lastElementChild.textContent]),
       ...trace.warnings
     ].join('\n');

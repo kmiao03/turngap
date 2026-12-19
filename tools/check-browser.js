@@ -25,14 +25,25 @@ async function check(browser) {
   const demo = require('../examples/first-signal.json').turns;
   assert.equal(await text('#total'), demo[0].events.virtual_signal.toFixed(1));
   assert.match(await text('#demo-tip'), /first write/);
+  assert.match(await text('#quiet-audio'), /40\.0 ms/);
   await page.locator('#tracks .plot-row').nth(1).locator('.band').last().click();
   assert.equal(await text('#total'), demo[1].events.virtual_signal.toFixed(1));
   assert.match(await text('#demo-tip'), /wrote silence/);
+  assert.match(await text('#quiet-audio'), /360\.0 ms/);
   assert.match(await text('#focus'), /Wait for signal/);
   assert.match(await text('#unknown'), /Device signal write.*Audible onset/);
   await page.click('#benchmark');
   assert.equal(await page.isVisible('#demo-tip'), false);
   assert.equal(await text('#total'), '3,697.3');
+  assert.equal(await page.isVisible('#quiet-audio'), false);
+  assert.match(await text('#route'), /First non-silent write call/);
+  assert.match(await text('#unknown'), /Write completion.*Audible onset/);
+  await page.click('#copy');
+  assert.match(await page.evaluate(() => window.copied), /First device write call.*First non-silent write call/);
+  const [fish] = await Promise.all([page.waitForEvent('download'), page.click('#export')]);
+  const trial = JSON.parse(await readFile(await fish.path(), 'utf8')).turns[0].events;
+  assert.equal(trial.signal_write_call, 3697.288);
+  assert.equal(trial.signal_write, undefined);
   assert.match(await text('#focus'), /522.5 ms longer/);
   await page.click('#replay');
   assert.equal(await text('#replay'), 'Stop');
@@ -59,6 +70,7 @@ async function check(browser) {
   await page.setInputFiles('#file', file('examples/amadeus-markers.txt'));
   await page.waitForSelector('#importer', { state: 'hidden' });
   assert.equal(await text('#total'), '1,012.1');
+  assert.match(await text('#meta'), /Synthetic/);
   assert.match(await text('#route'), /LLM request.*Playback marker/);
   assert.match(await text('#unknown'), /Signal write.*Audible onset/);
 
@@ -71,6 +83,18 @@ async function check(browser) {
   assert.match(await text('#focus'), /Wait for signal/);
   assert.match(await text('#unknown'), /Device signal write.*Audible onset/);
 
+  await page.click('#open');
+  await page.fill('#paste', JSON.stringify({ version: 1, turns: [{
+    events: { last_active_read: 0, virtual_write: 70, virtual_signal: 70 },
+    virtual_audio: { output_hz: 16000, silent_frames: 0, offset_in_signal_block: 4000, comment: 'private' }
+  }] }));
+  await page.click('#inspect');
+  assert.equal(await text('#total'), '70.0');
+  assert.match(await text('#quiet-audio'), /250\.0 ms of that audio is inside/);
+  await page.click('#copy');
+  assert.match(await page.evaluate(() => window.copied), /Leading quiet audio · 250\.0 ms/);
+  assert.doesNotMatch(await page.evaluate(() => window.copied), /private/);
+
   const events = { speech_end: 0, asr_final: 200, playback_marker: 850 };
   await page.click('#open');
   await page.fill('#paste', JSON.stringify({
@@ -79,6 +103,8 @@ async function check(browser) {
   await page.click('#inspect');
   await page.click('#copy');
   const copied = await page.evaluate(() => window.copied);
+  assert.equal(await page.isVisible('#quiet-audio'), false);
+  assert.doesNotMatch(copied, /quiet audio/);
   assert.match(copied, /850 ms/);
   assert.doesNotMatch(copied, /private/);
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#export')]);

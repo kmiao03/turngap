@@ -64,14 +64,18 @@ Times are elapsed milliseconds, starting at zero, in the following order. Omit a
 | `text_sent` | The client finishes submitting the text |
 | `audio_ready` | The first decoded audio chunk is available to the caller |
 | `virtual_write` | The virtual output accepts the first block, possibly silent |
+| `device_write_call` | The application calls the device write function for the first block, possibly silent |
 | `device_write` | The first device write returns successfully, possibly with silent data |
 | `playback_marker` | Software signals playback or speaking start. Amadeus can emit this before writing a voiced window |
 | `virtual_signal` | The virtual output first accepts a block containing a sample above 1% of full scale in magnitude |
+| `signal_write_call` | The application calls the device write function with the first non-silent block |
 | `signal_write` | The first device write containing non-silent samples returns successfully |
 | `write_failed` | The first voiced write raises an exception. End this path here and omit `signal_write` and `audible` |
 | `audible` | An independent acoustic measurement observes onset |
 
-Keep the same measurement convention for each comparison. The historical Amadeus Fish benchmark records PortAudio **calls**, so its `device_write` and `signal_write` offsets do not confirm a successful return. In Amadeus logs, `first_sentence_dequeued` maps to `tts_dispatch` because scheduling checks and grouping can occur after the queue take. Measuring queue wait alone requires a separate `dequeued` timestamp.
+The Amadeus Fish benchmark records PortAudio **calls**. Turngap preserves the `_call` keys on export so those turns stay separate from successful returns. If the first block carries signal, both calls can precede the first return. Reimport the original benchmark to regenerate older exports that used `device_write` and `signal_write` for calls.
+
+In Amadeus logs, `first_sentence_dequeued` maps to `tts_dispatch` because scheduling checks and grouping can occur after the queue take. Measuring queue wait alone requires a separate `dequeued` timestamp.
 
 ### Virtual audio example
 

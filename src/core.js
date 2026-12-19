@@ -27,9 +27,11 @@
     text_sent: "Text sent",
     audio_ready: "First audio",
     virtual_write: "First virtual write",
+    device_write_call: "First device write call",
     device_write: "First device write",
     playback_marker: "Playback marker",
     virtual_signal: "First virtual signal",
+    signal_write_call: "First non-silent write call",
     signal_write: "First non-silent write",
     write_failed: "Signal write failed",
     audible: "Audible onset",
@@ -53,10 +55,17 @@
     if (keys.includes("write_failed") && (keys.includes("signal_write") || keys.includes("audible"))) {
       throw new Error(context + " cannot have both a failed signal write and a successful output path.");
     }
+    // If the very first buffer contains signal, both calls can precede
+    // the first successful return. Keep call order and return order intact.
+    if (keys.includes("signal_write_call") && keys.includes("device_write")
+        && events.signal_write_call < events.device_write) {
+      keys.splice(keys.indexOf("signal_write_call"), 1);
+      keys.splice(keys.indexOf("device_write"), 0, "signal_write_call");
+    }
     if (keys.includes("playback_marker")) {
-      const before = keys.findIndex(key => (key === "virtual_write" || key === "device_write")
+      const before = keys.findIndex(key => ["virtual_write", "device_write_call", "device_write", "signal_write_call"].includes(key)
         && events.playback_marker < events[key]);
-      if (before !== -1) {
+      if (before !== -1 && before < keys.indexOf("playback_marker")) {
         keys.splice(keys.indexOf("playback_marker"), 1);
         keys.splice(before, 0, "playback_marker");
       }
@@ -107,6 +116,16 @@
     if (count > maxTurns) throw new Error("Split the file into batches of up to 1,000 turns.");
   }
 
+  // Audio duration and write timestamps are different measurements. A single
+  // write can hold both the entire quiet prefix and the first active sample.
+  function quietAudio(info) {
+    if (!isObject(info)) return;
+    const { output_hz: hz, silent_frames: frames, offset_in_signal_block: offset } = info;
+    if (![hz, frames, offset].every(Number.isSafeInteger) || hz < 8000 || hz > 96000
+        || frames < 0 || offset < 0 || frames + offset > hz * 86400) return;
+    return { totalMs: precision((frames + offset) * 1000 / hz), inBlockMs: precision(offset * 1000 / hz) };
+  }
+
   function neutral(data) {
     if (data?.version !== 1 || !Array.isArray(data.turns) || !data.turns.length) {
       throw new Error("Expected Turngap JSON with version 1 and a non-empty turns array.");
@@ -121,7 +140,9 @@
       }
       if (seen.has(id)) throw new Error(context + " repeats an earlier ID.");
       seen.add(id);
-      return { id, events: normalize(row?.events, context) };
+      const events = normalize(row?.events, context);
+      const audio = events.virtual_signal != null && events.virtual_write != null && quietAudio(row.virtual_audio);
+      return audio ? { id, events, quietAudio: audio } : { id, events };
     });
     if (data.synthetic != null && typeof data.synthetic !== "boolean") {
       throw new Error("The optional synthetic flag must be true or false.");
@@ -135,8 +156,8 @@
     first_local_sentence_seconds: "sentence_ready",
     fish_start_seconds: "tts_start",
     fish_first_audio_seconds: "audio_ready",
-    first_device_write_seconds: "device_write",
-    first_signal_write_seconds: "signal_write",
+    first_device_write_seconds: "device_write_call",
+    first_signal_write_seconds: "signal_write_call",
   };
 
   function fish(data) {
@@ -222,7 +243,8 @@
     if (cached) warnings.push("A cache hit was logged. Audio readiness can include cached results.");
     if (skipped) warnings.push("Skipped " + skipped + " markers with missing IDs or later sentences.");
     if (invalid) warnings.push("Skipped " + invalid + " ambiguous, repeated or invalid groups.");
-    return { format: "Amadeus · LATENCY", turns, warnings };
+    const synthetic = text.split(/\r?\n/, 1)[0] === "# Turngap synthetic fixture";
+    return { format: "Amadeus · LATENCY", turns, warnings, synthetic };
   }
 
   function parse(text) {
