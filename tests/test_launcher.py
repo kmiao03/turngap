@@ -6,6 +6,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+import wave
 from zipfile import ZipFile
 
 from tools.build_probe import build
@@ -75,6 +76,17 @@ class ArchiveTests(unittest.TestCase):
         self.assertNotIn("Live mode uses", result.stderr)
         self.assertIn("unrecognized arguments", result.stderr)
 
+    def test_only_the_separator_before_the_target_belongs_to_turngap(self):
+        client = CLIENT + """
+assert sys.argv[1:] == ['--', '--here', '--timeout', 'voice name', '--']
+assert not os.path.exists('voice.py')
+""" + TURN
+        (self.root / "voice.py").write_text(client)
+        (self.root / "-voice.py").write_text(client)
+        for target in (["voice.py"], ["-m", "voice"], ["--", "-voice.py"]):
+            with self.subTest(target=target):
+                self.launch("--timeout", "8", *target, "--", "--here", "--timeout", "voice name", "--")
+
     def test_direct_module_has_ordinary_arguments_and_stops_on_first_signal(self):
         package = self.root / "example"
         package.mkdir()
@@ -115,10 +127,78 @@ time.sleep(0.3)
 from pathlib import Path
 Path('finished').touch()
 """)
-        self.launch("--wait-exit", "--here", "--out", "test.json", "voice.py")
+        result = self.launch("--wait-exit", "--here", "--out", "测试.json", "voice.py")
+        self.assertTrue(result.stdout.isascii())  # Windows pipes may use cp1252.
+        self.assertTrue(json.loads((self.root / "测试.json").read_text())["synthetic"])
         self.assertTrue((self.root / "finished").exists())
-        result = self.launch("--out", "test.json", "voice.py", success=False)
+        result = self.launch("--out", "测试.json", "voice.py", success=False)
         self.assertIn("already exists", result.stderr)
+
+    def test_bad_output_parent_prevents_client_start(self):
+        (self.root / "voice.py").write_text("from pathlib import Path\nPath('started').touch()\n")
+        for path in ("missing/trace.json", "voice.py/trace.json"):
+            result = self.launch("--here", "--out", path, "voice.py", success=False)
+            self.assertIn("existing directory", result.stderr)
+            self.assertFalse((self.root / "started").exists())
+
+    def test_invalid_launch_paths_are_private_and_prevent_start(self):
+        (self.root / "voice.py").write_text("from pathlib import Path\nPath('started').touch()\n")
+        for args, reason in [
+            (["private.py"], "Entry script not found"),
+            (["--root", "private", "-m", "voice"], "existing directory for --root"),
+            (["--root", "voice.py", "voice.py"], "existing directory for --root"),
+        ]:
+            result = self.launch("--here", *args, success=False)
+            self.assertIn(reason, result.stderr)
+            self.assertNotIn(str(self.root), result.stderr)
+            self.assertFalse((self.root / "started").exists())
+
+    def test_invalid_stimulus_and_missing_module_do_not_expose_argument_values(self):
+        (self.root / "voice.py").write_text("raise RuntimeError('private')\n")
+        (self.root / "broken.wav").write_bytes(b"private")
+        with wave.open(str(self.root / "silent.wav"), "wb") as wav:
+            wav.setparams((1, 2, 16000, 0, "NONE", ""))
+            wav.writeframes(bytes(320))
+        for path in ("private.wav", "broken.wav", "silent.wav"):
+            result = self.launch("--wav", path, "voice.py", success=False)
+            self.assertIn("Invalid WAV", result.stderr)
+        for module in ("private_missing", "private_missing.voice"):
+            result = self.launch("-m", module, success=False)
+            self.assertIn("Entry module not found", result.stderr)
+            self.assertIn("--root", result.stderr)
+
+    def test_partial_input_differs_from_silent_reply(self):
+        for frames, reason in ((12000, "utterance finished"), (24000, "No output block with signal")):
+            (self.root / "voice.py").write_text(CLIENT + f"""
+mic = pa.open(16000, 1, pyaudio.paInt16, input=True)
+mic.read({frames})
+speaker.write(bytes(960))
+""")
+            result = self.launch("voice.py", success=False)
+            self.assertIn(reason, result.stderr)
+
+    def test_shutdown_failure_after_signal_discards_trace(self):
+        (self.root / "voice.py").write_text(CLIENT + TURN + """
+try:
+    while True:
+        time.sleep(0.01)
+except KeyboardInterrupt:
+    raise SystemExit('private')
+""")
+        result = self.launch("--out", "trace.json", "voice.py", success=False)
+        self.assertIn("exited unsuccessfully after the first signal", result.stderr)
+        self.assertFalse((self.root / "trace.json").exists())
+
+    def test_forced_stop_after_grace_period_keeps_trace(self):
+        (self.root / "voice.py").write_text(CLIENT + TURN + """
+try:
+    time.sleep(15)
+except KeyboardInterrupt:
+    time.sleep(15)
+""")
+        result = self.launch("--timeout", "8", "voice.py")
+        self.assertIn("stopped the test process", result.stderr)
+        self.assertTrue(json.loads(result.stdout)["turns"])
 
     def test_no_result_for_greeting_before_input(self):
         (self.root / "voice.py").write_text(CLIENT + "speaker.write(bytes([0, 64]))\n")

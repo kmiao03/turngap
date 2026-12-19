@@ -2,6 +2,7 @@
 import _thread
 import argparse
 from contextlib import redirect_stderr, redirect_stdout
+from importlib.util import find_spec
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import sysconfig
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 import time
+import wave
 
 
 def audio_guard(event, args):
@@ -38,6 +40,21 @@ def save(probe, destination):
     partial.replace(destination)
 
 
+def has_module_entry(target):
+    if target.startswith("."):
+        return False
+    try:
+        spec = find_spec(target)
+        if spec and spec.submodule_search_locations is not None:
+            spec = find_spec(target + ".__main__")
+        return spec is not None
+    except ModuleNotFoundError as exc:
+        # A missing parent package differs from a missing dependency in its __init__.
+        if exc.name and (target == exc.name or target.startswith(exc.name + ".")):
+            return False
+        raise
+
+
 def child():
     directory, target, *args = sys.argv[2:]
     folder = Path(directory)
@@ -46,7 +63,11 @@ def child():
     sys.path.insert(0, str(Path(__file__).parent))
     from virtual_audio import Probe
 
-    probe = Probe(cfg["wav"])
+    try:
+        probe = Probe(cfg["wav"])
+    except (OSError, EOFError, ValueError, RuntimeError, wave.Error):
+        (folder / "invalid-wav").touch()
+        return
     probe.install()
     sys.addaudithook(audio_guard)
     if not cfg["live"]:
@@ -75,6 +96,9 @@ def child():
     with open(os.devnull, "w") as sink, redirect_stdout(sink), redirect_stderr(sink):
         try:
             if cfg["module"]:
+                if not has_module_entry(target):
+                    (folder / "missing-module").touch()
+                    return
                 runpy.run_module(target, run_name="__main__", alter_sys=True)
             else:
                 runpy.run_path(target, run_name="__main__")
@@ -93,6 +117,8 @@ def child():
             (folder / "ambiguous").touch()
         elif probe.read_ns is None:
             (folder / "no-input").touch()
+        elif probe.reader.cursor < probe.reader.active_end:
+            (folder / "partial-input").touch()
         elif probe.signal_ns is None:
             (folder / "no-output").touch()
         else:
@@ -104,6 +130,7 @@ def child():
 
 
 def wait_for_turn(process, folder, timeout, first):
+    """Return True only if we had to stop the child after its shutdown grace period."""
     deadline = time.monotonic() + timeout
     while process.poll() is None:
         if first and ((folder / "measurement.json").exists() or (folder / "ambiguous").exists()):
@@ -114,17 +141,19 @@ def wait_for_turn(process, folder, timeout, first):
                 process.kill()
                 process.wait()
                 print("Turngap stopped the test process after the shutdown grace period.", file=sys.stderr)
+                return True
             break
         if time.monotonic() >= deadline:
             raise RuntimeError("No complete turn before timeout. Check that the app starts listening.")
         time.sleep(0.05)
+    return False
 
 
 def run(script, root, args=(), wav=None, *, debug=False, module=False, first=False,
         timeout=90, live=False, pass_env=(), here=False, hello=False):
     target = str(script) if module else str(Path(script).resolve(strict=True))
     root = Path(root).resolve(strict=True)
-    source = str(Path(wav).resolve(strict=True)) if wav else None
+    source = str(Path(wav).absolute()) if wav is not None else None
     with TemporaryDirectory(prefix="turngap-") as directory:
         folder = Path(directory)
         home = folder / "work"
@@ -159,19 +188,25 @@ def run(script, root, args=(), wav=None, *, debug=False, module=False, first=Fal
         with subprocess.Popen(cmd, cwd=None if live or here else home, env=env, stdin=subprocess.DEVNULL,
                               stdout=subprocess.DEVNULL, stderr=None if debug else subprocess.DEVNULL) as proc:
             try:
-                wait_for_turn(proc, folder, timeout, first)
+                forced_stop = wait_for_turn(proc, folder, timeout, first)
             finally:
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait()
         path = folder / "measurement.json"
-        if not path.is_file() or (not first and proc.returncode):
-            for marker, reason in (("no-input", "No active virtual microphone read."),
+        if not path.is_file():
+            for marker, reason in (("invalid-wav", "Invalid WAV. Check the path and use synthetic mono PCM16 at 8-96 kHz "
+                                                   "with signal above 1% and at most 10 seconds."),
+                                   ("missing-module", "Entry module not found. Check -m and --root."),
+                                   ("no-input", "No active virtual microphone read."),
+                                   ("partial-input", "Input stopped before the synthetic utterance finished."),
                                    ("no-output", "No output block with signal."),
                                    ("ambiguous", "Incomplete, mixed or overlapping audio.")):
                 if (folder / marker).exists():
                     raise RuntimeError("No valid turn. " + reason)
             raise RuntimeError("No valid turn. Use --debug locally to inspect the application failure.")
+        if proc.returncode and not forced_stop:
+            raise RuntimeError("No valid turn. The application exited unsuccessfully after the first signal.")
         return json.loads(path.read_text(encoding="utf-8"))
 
 
@@ -192,19 +227,29 @@ def main():
     parser.add_argument("--live", action="store_true",
                         help="Use current directory, environment and network. The app may send data and incur charges.")
     parser.add_argument("-m", "--module", action="store_true", help="Launch a module as in python -m")
-    parser.add_argument("target", nargs="?", help="Python script or module name")
-    parser.add_argument("args", nargs=argparse.REMAINDER, help="Arguments passed to the application")
+    # Keep the target in REMAINDER so argparse preserves a literal '--' after it.
+    parser.add_argument("app", nargs=argparse.REMAINDER, metavar="target [args ...]",
+                        help="Python script or module name and its arguments")
     args = parser.parse_args()
+    if args.app[:1] == ["--"]:
+        args.app.pop(0)  # Only a separator before the target belongs to Turngap.
     if args.demo:
-        if (args.target is not None or args.module or args.live or args.pass_env or args.here
+        if (args.app or args.module or args.live or args.pass_env or args.here
                 or args.wav is not None or args.tone or args.root is not None or args.wait_exit):
             parser.error("--demo uses a bundled offline client. Only --out, --timeout and --debug are supported.")
-    elif not args.target:
+    elif not args.app or not args.app[0]:
         parser.error("Provide a Python script, a module with -m, or --demo.")
+    elif not args.module and not Path(args.app[0]).is_file():
+        parser.error("Entry script not found. Check the path from the current directory.")
+    elif args.root is not None and (not args.root or not Path(args.root).is_dir()):
+        parser.error("Choose an existing directory for --root.")
     if args.timeout <= 0:
         parser.error("Use a positive deadline")
-    if args.out and os.path.lexists(args.out):
-        parser.error("Output already exists. Choose a new file.")
+    if args.out is not None:
+        if not args.out or not Path(args.out).parent.is_dir():
+            parser.error("Choose an output file in an existing directory.")
+        if os.path.lexists(args.out):
+            parser.error("Output already exists. Choose a new file.")
     if args.live:
         print("Live mode uses the app's normal environment and network. The app may send data and incur charges.",
               file=sys.stderr)
@@ -216,10 +261,11 @@ def main():
                            module=True, hello=True, first=True, timeout=args.timeout, debug=args.debug)
                 turns.append({"id": name, **turn})
         else:
-            root = args.root or (Path.cwd() if args.module else Path(args.target).parent)
-            turns = [run(args.target, root, args.args, args.wav, debug=args.debug, module=args.module,
+            target, *app_args = args.app
+            root = args.root or (Path.cwd() if args.module else Path(target).parent)
+            turns = [run(target, root, app_args, args.wav, debug=args.debug, module=args.module,
                          first=not args.wait_exit, timeout=args.timeout, live=args.live, pass_env=args.pass_env,
-                         here=args.here, hello=not (args.tone or args.wav))]
+                         here=args.here, hello=not args.tone and args.wav is None)]
         trace = json.dumps({"version": 1, "synthetic": True, "turns": turns}, indent=2)
         if args.out:
             with open(args.out, "x", encoding="utf-8") as f:
@@ -228,10 +274,12 @@ def main():
                 label = f"Turn {i:02d}   " if args.demo else ""
                 print(f"{label}First output {turn['events']['virtual_write']:.1f} ms   "
                       f"First signal {turn['events']['virtual_signal']:.1f} ms")
-            print(f"Saved {args.out}")
+            print("Saved trace.")
         else:
             print(trace)
-    except (RuntimeError, OSError) as exc:
+    except OSError:
+        parser.error("Could not launch the client or save the trace. Check file paths and permissions.")
+    except RuntimeError as exc:
         parser.error(str(exc))
 
 
