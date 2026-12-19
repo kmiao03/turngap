@@ -39,8 +39,9 @@
   <main class="wrap">
     <noscript>Turngap needs JavaScript enabled to inspect traces locally.</noscript>
     <div class="heading">
-      <div><h1 id="title">Amadeus · Fish Audio</h1><p id="meta"></p></div>
+      <div><h1 id="title">The first audio block can be silent</h1><p id="meta"></p></div>
       <div class="tabs" role="group" aria-label="Choose trace">
+        <button id="demo"><svg><use href="#i-play"/></svg>Demo</button>
         <button id="benchmark"><svg><use href="#i-bars"/></svg>Benchmark</button>
         <button id="lab"><svg><use href="#i-lab"/></svg>Delay lab</button>
         <button id="custom" hidden>My trace</button>
@@ -68,6 +69,7 @@
         <div id="tracks"></div>
       </div>
       <div id="legend" aria-label="Focus a stage"></div>
+      <p id="demo-tip" aria-live="polite" hidden></p>
     </section>
     <div class="details">
       <section class="sheet" aria-label="Selected turn">

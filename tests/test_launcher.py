@@ -12,7 +12,9 @@ from tools.build_probe import build
 
 BUNDLE = Path(__file__).resolve().parents[1] / "turngap.pyz"
 CLIENT = """
-import os, sys, time, pyaudio
+import os, sys, time, importlib.util
+assert importlib.util.find_spec('pyaudio') is not None
+import pyaudio
 if not getattr(pyaudio, 'TURNGAP_VIRTUAL', False):
     raise RuntimeError('Missing virtual devices')
 pa = pyaudio.PyAudio()
@@ -46,7 +48,32 @@ class ArchiveTests(unittest.TestCase):
     def test_bundle_contains_only_source_and_synthetic_speech(self):
         self.assertEqual(BUNDLE.read_bytes(), build(), "Run python tools/build_probe.py")
         with ZipFile(BUNDLE) as z:
-            self.assertEqual(set(z.namelist()), {"__main__.py", "virtual_audio.py", "hello.wav"})
+            self.assertEqual(set(z.namelist()), {"__main__.py", "virtual_audio.py", "demo_client.py", "hello.wav"})
+
+    def test_demo_measures_each_silent_block_through_the_virtual_device(self):
+        result = self.launch("--demo", "--out", "demo.json")
+        trace = json.loads((self.root / "demo.json").read_text())
+        self.assertTrue(trace["synthetic"])
+        self.assertEqual([row["id"] for row in trace["turns"]], ["late-output", "early-silence"])
+        for turn, wait, silence in zip(trace["turns"], (400, 80), (40, 360)):
+            events, info = turn["events"], turn["virtual_audio"]
+            self.assertEqual(info["silent_frames"], silence * info["output_hz"] // 1000)
+            self.assertEqual(events["last_active_read"], 0)
+            # Scheduling can stretch a blocking call. Do not assert an upper bound.
+            self.assertGreaterEqual(events["virtual_write"], wait - 1)
+            self.assertGreaterEqual(events["virtual_signal"] - events["virtual_write"], silence - 1)
+            self.assertIn(f"{events['virtual_signal']:.1f} ms", result.stdout)
+
+    def test_demo_refuses_application_options_and_extra_targets(self):
+        for flags in (["--live"], ["--pass-env", "DEMO_PEER"], ["--here"], ["--tone"], ["app.py"]):
+            with self.subTest(flags=flags):
+                result = self.launch("--demo", *flags, success=False)
+                self.assertIn("bundled offline client", result.stderr)
+
+    def test_live_mode_requires_explicit_option(self):
+        result = self.launch("--liv", "app.py", success=False)
+        self.assertNotIn("Live mode uses", result.stderr)
+        self.assertIn("unrecognized arguments", result.stderr)
 
     def test_direct_module_has_ordinary_arguments_and_stops_on_first_signal(self):
         package = self.root / "example"

@@ -22,6 +22,16 @@ async function check(browser) {
   });
   await page.goto(pathToFileURL(file('turngap.html')).href);
   const text = selector => page.locator(selector).innerText();
+  const demo = require('../examples/first-signal.json').turns;
+  assert.equal(await text('#total'), demo[0].events.virtual_signal.toFixed(1));
+  assert.match(await text('#demo-tip'), /first write/);
+  await page.locator('#tracks .plot-row').nth(1).locator('.band').last().click();
+  assert.equal(await text('#total'), demo[1].events.virtual_signal.toFixed(1));
+  assert.match(await text('#demo-tip'), /wrote silence/);
+  assert.match(await text('#focus'), /Wait for signal/);
+  assert.match(await text('#unknown'), /Device signal write.*Audible onset/);
+  await page.click('#benchmark');
+  assert.equal(await page.isVisible('#demo-tip'), false);
   assert.equal(await text('#total'), '3,697.3');
   assert.match(await text('#focus'), /522.5 ms longer/);
   await page.click('#replay');
@@ -52,6 +62,15 @@ async function check(browser) {
   assert.match(await text('#route'), /LLM request.*Playback marker/);
   assert.match(await text('#unknown'), /Signal write.*Audible onset/);
 
+  await page.click('#open');
+  await page.setInputFiles('#file', file('examples/first-signal.json'));
+  await page.waitForSelector('#importer', { state: 'hidden' });
+  assert.equal(await text('#total'), demo[0].events.virtual_signal.toFixed(1));
+  assert.equal(await page.isVisible('#demo-tip'), false);
+  await page.locator('#tracks .plot-row').nth(1).locator('.band').last().click();
+  assert.match(await text('#focus'), /Wait for signal/);
+  assert.match(await text('#unknown'), /Device signal write.*Audible onset/);
+
   const events = { speech_end: 0, asr_final: 200, playback_marker: 850 };
   await page.click('#open');
   await page.fill('#paste', JSON.stringify({
@@ -68,7 +87,7 @@ async function check(browser) {
 
   for (const width of [320, 390, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 840 });
-    for (const id of ['custom', 'lab', 'benchmark']) {
+    for (const id of ['custom', 'lab', 'benchmark', 'demo']) {
       await page.click('#' + id);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       assert.equal(overflow, 0, id + ' overflows at ' + width);

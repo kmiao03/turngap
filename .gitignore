@@ -11,6 +11,8 @@ __pycache__/
 /local/
 /scratch/
 /traces/
+/turn.json
+/demo.json
 *.tmp
 .DS_Store
 Thumbs.db

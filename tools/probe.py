@@ -176,7 +176,8 @@ def run(script, root, args=(), wav=None, *, debug=False, module=False, first=Fal
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--demo", action="store_true", help="Measure two offline turns with different silent lead-ins")
     parser.add_argument("--root", help="Extra application import directory")
     stimulus = parser.add_mutually_exclusive_group()
     stimulus.add_argument("--wav", help="Replace the bundled 'Hello there' with a synthetic mono PCM16 WAV")
@@ -191,9 +192,15 @@ def main():
     parser.add_argument("--live", action="store_true",
                         help="Use current directory, environment and network. The app may send data and incur charges.")
     parser.add_argument("-m", "--module", action="store_true", help="Launch a module as in python -m")
-    parser.add_argument("target", help="Python script or module name")
+    parser.add_argument("target", nargs="?", help="Python script or module name")
     parser.add_argument("args", nargs=argparse.REMAINDER, help="Arguments passed to the application")
     args = parser.parse_args()
+    if args.demo:
+        if (args.target is not None or args.module or args.live or args.pass_env or args.here
+                or args.wav is not None or args.tone or args.root is not None or args.wait_exit):
+            parser.error("--demo uses a bundled offline client. Only --out, --timeout and --debug are supported.")
+    elif not args.target:
+        parser.error("Provide a Python script, a module with -m, or --demo.")
     if args.timeout <= 0:
         parser.error("Use a positive deadline")
     if args.out and os.path.lexists(args.out):
@@ -202,16 +209,26 @@ def main():
         print("Live mode uses the app's normal environment and network. The app may send data and incur charges.",
               file=sys.stderr)
     try:
-        root = args.root or (Path.cwd() if args.module else Path(args.target).parent)
-        turn = run(args.target, root, args.args, args.wav, debug=args.debug, module=args.module,
-                   first=not args.wait_exit, timeout=args.timeout, live=args.live, pass_env=args.pass_env,
-                   here=args.here, hello=not (args.tone or args.wav))
-        trace = json.dumps({"version": 1, "synthetic": True, "turns": [turn]}, indent=2)
+        if args.demo:
+            turns = []
+            for name, wait, silence in (("late-output", 400, 40), ("early-silence", 80, 360)):
+                turn = run("demo_client", Path(__file__).resolve().parent, [str(wait), str(silence)],
+                           module=True, hello=True, first=True, timeout=args.timeout, debug=args.debug)
+                turns.append({"id": name, **turn})
+        else:
+            root = args.root or (Path.cwd() if args.module else Path(args.target).parent)
+            turns = [run(args.target, root, args.args, args.wav, debug=args.debug, module=args.module,
+                         first=not args.wait_exit, timeout=args.timeout, live=args.live, pass_env=args.pass_env,
+                         here=args.here, hello=not (args.tone or args.wav))]
+        trace = json.dumps({"version": 1, "synthetic": True, "turns": turns}, indent=2)
         if args.out:
             with open(args.out, "x", encoding="utf-8") as f:
                 print(trace, file=f)
-            print(f"First output {turn['events']['virtual_write']:.1f} ms   "
-                  f"First signal {turn['events']['virtual_signal']:.1f} ms   Saved {args.out}")
+            for i, turn in enumerate(turns, 1):
+                label = f"Turn {i:02d}   " if args.demo else ""
+                print(f"{label}First output {turn['events']['virtual_write']:.1f} ms   "
+                      f"First signal {turn['events']['virtual_signal']:.1f} ms")
+            print(f"Saved {args.out}")
         else:
             print(trace)
     except (RuntimeError, OSError) as exc:

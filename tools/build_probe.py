@@ -1,4 +1,4 @@
-"""Pack the two Python sources and a synthetic test utterance. No dependencies."""
+"""Pack the launcher, virtual audio, demo client and synthetic test utterance."""
 from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile, ZipInfo
@@ -10,7 +10,7 @@ def build():
     blob = BytesIO()
     with ZipFile(blob, "w") as bundle:
         for source, name in (("probe.py", "__main__.py"), ("virtual_audio.py", "virtual_audio.py"),
-                             ("../examples/hello.wav", "hello.wav")):
+                             ("demo_client.py", "demo_client.py"), ("../examples/hello.wav", "hello.wav")):
             entry = ZipInfo(name)
             entry.create_system = 3
             entry.external_attr = 0o644 << 16

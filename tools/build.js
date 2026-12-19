@@ -8,9 +8,11 @@ const root = path.resolve(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n?/g, '\n');
 
 function build() {
-  const sample = JSON.stringify(JSON.parse(read('examples/amadeus-fish.json'))).replace(/</g, '\\u003c');
+  const sample = file => JSON.stringify(JSON.parse(read(file))).replace(/</g, '\\u003c');
   const code = [
-    read('src/core.js'), read('src/experiment.js'), 'const BENCHMARK = ' + sample + ';',
+    read('src/core.js'), read('src/experiment.js'),
+    'const BENCHMARK = ' + sample('examples/amadeus-fish.json') + ';',
+    'const DEMO = ' + sample('examples/first-signal.json') + ';',
     read('src/app.js')
   ].join('\n');
   if (/<\/script/i.test(code)) throw new Error('Unexpected script closing tag');

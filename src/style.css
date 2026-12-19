@@ -80,6 +80,8 @@ select option{background:#fff;color:var(--ink)}
 #legend{border-top:1px solid #ffffff20;display:flex;gap:3px 20px;flex-wrap:wrap;padding-top:11px}
 #legend button{padding:0;min-height:28px;border:none;color:#c9d4e9;background:none;font-size:12px;font-weight:500}
 #legend button:hover,#legend button[aria-pressed=true]{color:white;text-decoration:underline;text-underline-offset:4px}
+#demo-tip{font-size:15px;color:#e6eefc;margin:10px 0 5px;line-height:1.5}
+#demo-tip b{color:var(--color);font-weight:650}
 .dot{width:10px;height:10px;border-radius:3px;background:var(--color);flex:none;display:inline-block}
 .details{display:grid;grid-template-columns:1.45fr 1fr;gap:18px;margin-top:18px}
 .sheet{overflow:hidden;min-width:0}
@@ -138,6 +140,7 @@ summary{cursor:pointer;color:#365ac9}
   .chart{--row-label:76px;--row-total:91px}.band{font-size:11px}#legend{gap:3px 15px}.heading{flex-wrap:wrap}.interval{font-size:13px}
 }
 @media(max-width:600px){
+  .tabs button svg{display:none}.tabs{flex-wrap:wrap}#demo-tip{font-size:13px}
   .nav{gap:4px;height:60px}.brand{font-size:18px;gap:6px}.brand svg{width:28px;height:28px}.local{display:none}
   .actions{gap:6px}.actions button,.tabs button{font-size:12px;padding-inline:9px;gap:5px;min-height:32px}
   h1{font-size:22px}.heading{gap:12px}.tabs{width:100%}.tabs button{flex:1}.chart{--row-label:57px;--row-total:67px;padding:16px 13px 12px;border-radius:12px}
@@ -153,6 +156,6 @@ summary{cursor:pointer;color:#365ac9}
   .dot{width:8px;height:8px}.focus-head{padding-top:12px}footer{align-items:flex-start}.local,.tagline{display:none}footer button{min-height:20px}
 }
 @media(max-width:380px){
-  .transport{position:static;margin-top:10px}.actions button svg{display:none}.tab button svg{display:none}.table-row{padding-inline:8px}
+  .transport{position:static;margin-top:10px}.actions button svg{display:none}.tabs button{padding-inline:5px;font-size:11px}.table-row{padding-inline:8px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}

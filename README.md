@@ -1,74 +1,72 @@
 # Turngap
 
-**Where did the pause go?** Compare voice turns in a local timeline, from the end of speech or a chat request to the last event your app actually measured.
+**Where does your voice app spend the pause before it replies?** Turngap measures how long a Python voice client takes to write its first audio block and how much longer it takes to write one with a signal.
 
-[**Download turngap.html**](https://github.com/kmiao03/turngap/raw/refs/heads/main/turngap.html) and open it in a browser. If GitHub shows the [source](turngap.html), use **Download raw file**. The file works offline without an install, microphone, API key or server.
+[**Download the offline viewer**](https://github.com/kmiao03/turngap/raw/refs/heads/main/turngap.html) · [**Download the Python launcher**](https://github.com/kmiao03/turngap/raw/refs/heads/main/turngap.pyz) · [Compatibility](docs/pyaudio.md)
 
-![Turngap replaying three Amadeus turns, then showing two equal synthetic delays with different causes](docs/demo.gif)
+![Turngap replays two replies. Turn 01 waits 402 ms before its first write. Turn 02 writes after 81 ms, then takes another 360 ms to send a block with signal.](docs/demo.gif)
 
-## Try it in 20 seconds
+In this demo, the first write got **321 ms faster**. The first non-silent block arrived just **2 ms sooner**. If your dashboard stops the clock at the first write, it misses the silence.
 
-1. Press **Replay**. In the [public Amadeus benchmark](examples/amadeus-fish.json), Turn 01 waited **527 ms** after the sentence was ready before starting TTS. The other turns waited about **4 ms**. Select the orange segment to compare.
-2. Open **Delay lab** and uncheck **Show network events**. Both simulated turns take **360 ms**.
-3. Check it again. The extra **200 ms** appears during connection in A and after text submission in B. Move the slider to change the delay.
+## Try it in 10 seconds
 
-The replay animates timestamps. It contains no audio. The benchmark ends at the call to write the first non-silent buffer. Actual audible onset and input ASR remain unknown.
+Save [`turngap.html`](https://github.com/kmiao03/turngap/raw/refs/heads/main/turngap.html) and open it in a browser. If you see source code, use **Save link as** and keep the `.html` extension. No installation or server needed.
 
-## Launch your Python voice app
+1. Click **Replay** to watch the two turns line up.
+2. Select the pink segment in **Turn 02** to compare time spent waiting for signal.
+3. Open **Benchmark** for an example from a real app. In the [Amadeus trace](examples/amadeus-fish.json), one turn waited 527 ms between sentence readiness and starting text-to-speech. The others waited about 4 ms.
 
-If you normally run `python app.py`, download [**turngap.pyz**](https://github.com/kmiao03/turngap/raw/refs/heads/main/turngap.pyz) and run this in the same Python environment.
+The viewer replays timing data only. It runs offline, makes no network requests and plays no sound.
+
+## Measure a turn
+
+Use [`turngap.pyz`](https://github.com/kmiao03/turngap/raw/refs/heads/main/turngap.pyz) with Python 3.12. The launcher needs no extra packages. Try the bundled client first, even if you don't have a voice app.
+
+```sh
+python turngap.pyz --demo --out demo.json
+```
+
+Drop `demo.json` into the viewer. The command runs two synthetic turns on your machine, so the numbers will vary slightly.
+
+If your app normally starts with `python app.py`, use its usual Python environment and run
 
 ```sh
 python turngap.pyz --out turn.json app.py
 ```
 
-Turngap feeds a synthetic **“Hello there”** into the app's PyAudio input, measures the first output block and the first block with signal, then stops the test process. Open `turn.json` in the viewer. No application edits, Turngap installation, virtual audio driver or recording needed.
+Turngap supplies a synthetic “Hello there” through a virtual microphone inside the test process. It measures output in memory and stops the process after the first signal. Open `turn.json` to inspect it. No app edits or virtual audio drivers are needed.
 
-This works for trusted single-process clients that start listening on launch and use blocking mono PyAudio for input and output. The default run uses a temporary working directory, a reduced environment and loopback-only Python networking. **Cloud clients need explicit opt-in.** `--live` gives the app its usual working directory, credentials and network access. It can send data and incur charges.
+**Works with** trusted, single-process Python clients that start listening on launch and use blocking mono PyAudio for input and output. The app still needs its own dependencies and a working way to generate a reply. Clients that wait for a button press or a separate server command need a trigger.
 
-[Launch options and tested clients](docs/pyaudio.md) · [Amadeus traces](examples/pyaudio-amadeus.json) · [Gemini traces](examples/pyaudio-gemini.json)
+**Privacy** · By default, the launcher uses a temporary working directory, a reduced environment and Python network guards that allow numeric loopback addresses. These safeguards cannot sandbox untrusted code. The optional `--live` flag gives the app its normal environment, working directory and network access. It can use credentials, send data and incur charges.
 
-## Inspect your own turn
+## What the timing tells you
 
-Drop a file onto the window, or choose **Open trace** and paste this synthetic example.
+| Observation | Where to look next |
+| --- | --- |
+| Long wait before the first write | Add timestamps around speech recognition, model response and synthesis. |
+| Early write, late signal | Inspect leading silence, buffering and gaps between writes. |
+| Both writes are early, but the reply sounds late | Check the playback path. Turngap has no acoustic measurement. |
 
-```json
-{
-  "version": 1,
-  "synthetic": true,
-  "turns": [{
-    "events": {
-      "speech_end": 0,
-      "asr_final": 170,
-      "llm_request": 210,
-      "first_token": 480,
-      "tts_start": 755,
-      "audio_ready": 1090,
-      "playback_marker": 1140
-    }
-  }]
-}
-```
+The launcher measures from the last active input block to the first output block with a sample above 1% of full scale. A chime can count as signal. The launcher cannot identify speech or infer internal stages from audio alone.
 
-Use **elapsed milliseconds from a single clock**. Omit events you didn't observe. A gap covers all work between its endpoints. Turngap cannot separate hidden steps.
+Already have timestamps? **Open trace** accepts [Turngap JSON](docs/traces.md), the Amadeus Fish benchmark and [Amadeus latency markers](examples/amadeus-markers.txt). **Copy report** gives you a short summary for a bug report. **Export** keeps numbered turns and timings, dropping source IDs and free text.
 
-- **Copy report** gives you the selected turn in plain text for a bug report.
-- **Export** saves numbered turns and timestamps, dropping source IDs and free text. Review timings before sharing.
-- **Open trace** also accepts Amadeus Fish benchmark JSON and [first-sentence log markers](examples/amadeus-markers.txt).
+- [Launcher options, tested clients and delay experiments](docs/pyaudio.md)
+- [Trace format and event definitions](docs/traces.md)
+- [Amadeus, Pipecat and LiveKit examples](docs/integrations.md)
 
-[Record a trace and check event meanings](docs/traces.md) · [Amadeus, Pipecat and LiveKit examples](docs/integrations.md)
+## Development
 
-## Develop
-
-Use Node.js 22+ for the viewer. The optional audio tests use Python 3.12 and its standard library. Run these from the repository root.
+Run the tests from the repository root with Node.js 22+ and Python 3.12.
 
 ```sh
-node tools/build.js
 node --test "tests/*.test.js"
 python -B -m unittest discover -s tests
-node tools/experiment.js --delay 200 --out synthetic.json
 ```
 
-Edit `src/` and regenerate the checked-in `turngap.html`. Rebuild the launcher with `python tools/build_probe.py` after editing its Python sources. The experiment runs on a virtual clock. Add `--coarse` to remove its intermediate observations. For the optional offline UI check, run `node tools/check-browser.js` with Playwright available and Chrome installed.
+After editing the sources, rebuild the checked-in viewer with `node tools/build.js` and the launcher with `python tools/build_probe.py`. The optional `node tools/check-browser.js` uses Playwright and Chrome. `node tools/record-demo.js` also uses Sharp to record the README GIF.
 
-The [sample](examples/amadeus-fish.json) contains only the dated clock description and three timing rows extracted from [Code-Amadeus/Amadeus](https://github.com/Code-Amadeus/Amadeus/blob/e27f274ce9394cac4234335c5ec516ced0dcdbe0/docs/fish_audio_benchmark_2026-09-17.json#L354-L393). Turngap is an independent project.
+## License and credits
+
+Turngap is [MIT licensed](LICENSE). The [synthetic phrase](examples/hello.wav) was generated with [eSpeak NG](https://github.com/espeak-ng/espeak-ng). The benchmark uses three published timing rows from [Code-Amadeus/Amadeus](https://github.com/Code-Amadeus/Amadeus/blob/e27f274ce9394cac4234335c5ec516ced0dcdbe0/docs/fish_audio_benchmark_2026-09-17.json#L354-L393). Turngap is an independent project.

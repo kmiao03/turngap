@@ -1,6 +1,8 @@
 # Launch a Python client with Turngap
 
-Download [turngap.pyz](../turngap.pyz) and use the same Python interpreter you normally use for the app. Tested on Windows with Python 3.12. The archive includes the [launcher](../tools/probe.py), [virtual audio backend](../tools/virtual_audio.py) and [synthetic speech](../examples/hello.wav). It has no third-party dependencies. Your application's own dependencies still apply.
+Download [turngap.pyz](../turngap.pyz) and use the same Python interpreter you normally use for the app. Tested on Windows with Python 3.12. The archive includes the [launcher](../tools/probe.py), [virtual audio backend](../tools/virtual_audio.py), [demo client](../tools/demo_client.py) and [synthetic speech](../examples/hello.wav). It has no third-party dependencies. Your application's own dependencies still apply.
+
+Run `python turngap.pyz --demo --out demo.json` to measure the bundled client first. It reads the phrase and its quiet prefix in one block. Turn 01 waits 400 ms, then writes 40 ms of silence. Turn 02 waits 80 ms, then writes 360 ms of silence. Both write the same short signal next. The [viewer sample](../examples/first-signal.json) records one run of this experiment. The clock starts at the return of the active read, so the phrase and quiet prefix are outside the reported gap.
 
 | Usual command | Measure one turn |
 | --- | --- |

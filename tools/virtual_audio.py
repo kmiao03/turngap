@@ -3,6 +3,7 @@
 Only import this from a fresh test interpreter. No dependency on PortAudio.
 """
 from array import array
+from importlib.machinery import ModuleSpec
 from math import isfinite, sin, tau
 import sys
 from threading import Event, Lock
@@ -139,6 +140,7 @@ class Probe:
         if any(name in sys.modules for name in ("pyaudio", "_portaudio", "pyaudio._portaudio")):
             raise RuntimeError("Install virtual audio before importing PyAudio")
         module = ModuleType("pyaudio")
+        module.__spec__ = ModuleSpec("pyaudio", loader=None)
         probe = self
 
         class PyAudio(_Owner):

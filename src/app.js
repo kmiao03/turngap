@@ -18,11 +18,11 @@
   ];
   // Labels describe the measured interval, never infer unseen sub-stages.
   const known = {
-    'last_active_read:virtual_write': ['First virtual output', 0, 'From the last virtual read above 1% of full scale to the first block the virtual output accepted. That block can be silent. Intermediate work is unmeasured.'],
+    'last_active_read:virtual_write': ['Time to first write', 0, 'From the last active input block to the first block accepted by the virtual output. The first block can contain silence. Intermediate work is unmeasured.'],
     'last_active_read:virtual_signal': ['Virtual response', 2, 'Time between the last active virtual read and the first accepted virtual output above 1% of full scale. This measures activity at the software boundary only.'],
     'last_active_read:llm_request': ['Input to model', 15, 'Time from the last active virtual read until the model request. This interval cannot isolate endpoint detection or recognition.'],
     'audio_ready:virtual_write': ['Virtual output', 15, 'The virtual output accepted its first block after audio became available. The block can contain silence.'],
-    'virtual_write:virtual_signal': ['Virtual signal gap', 4, 'Time from the first accepted virtual write to the first accepted block exceeding 1% of full scale. This gap measures write timing. Neither event measures speaker output.'],
+    'virtual_write:virtual_signal': ['Wait for signal', 4, 'Time from the first virtual write to the first block with a sample above 1% of full scale. This measures when the app submitted those blocks. Speaker output remains unknown.'],
     'virtual_write:playback_marker': ['Playback marker', 11, 'The software marker followed an accepted virtual write, which may have contained silence.'],
     'playback_marker:virtual_write': ['Virtual output', 15, 'The software marker preceded acceptance of the first block by the virtual output.'],
     'playback_marker:virtual_signal': ['Virtual signal', 12, 'Time from the software marker until the virtual output accepted a block exceeding 1% of full scale. Physical playback remains unmeasured.'],
@@ -69,7 +69,9 @@
   const radio = (button, selected) => button.setAttribute('aria-pressed', String(selected));
 
   const benchmark = Turngap.parse(JSON.stringify(BENCHMARK));
-  let source = 'benchmark';
+  const demo = Turngap.parse(JSON.stringify(DEMO));
+  const tabs = ['demo', 'benchmark', 'lab', 'custom'];
+  let source = 'demo';
   let custom;
   let trace;
   let rows;
@@ -92,13 +94,15 @@
   function load(which, keepSelection = false) {
     stop();
     source = which;
-    trace = which === 'benchmark' ? benchmark : which === 'lab' ? labTrace() : custom;
+    trace = which === 'demo' ? demo : which === 'benchmark' ? benchmark : which === 'lab' ? labTrace() : custom;
     rows = trace.turns.map(Turngap.analyze);
     if (!keepSelection) index = 0;
-    for (const id of ['benchmark', 'lab', 'custom']) radio($(id), id === source);
+    for (const id of tabs) radio($(id), id === source);
+    $('demo-tip').hidden = source !== 'demo';
     $('controls').hidden = source !== 'lab';
     $('custom').hidden = !custom;
-    $('title').textContent = source === 'lab' ? 'Same total, different delays' : trace.format;
+    $('title').textContent = source === 'demo' ? 'The first audio block can be silent'
+      : source === 'lab' ? 'Same total, different delays' : trace.format;
     if (source === 'lab') {
       const control = Number($('delay').value) === 0;
       if (control) $('title').textContent = 'Control run, identical timings';
@@ -106,7 +110,7 @@
         ? 'No added delay. Move the slider to inject a wait at different stages.'
         : 'Turn A waits while connecting. Turn B waits after sending text.';
     }
-    const suffix = trace.synthetic ? 'Synthetic data' : source === 'benchmark'
+    const suffix = source === 'demo' ? 'Virtual PyAudio  ·  Synthetic speech' : trace.synthetic ? 'Synthetic data' : source === 'benchmark'
       ? 'Public benchmark  ·  17 Sep 2026' : 'Local import';
     $('meta').textContent = rows.length + (rows.length === 1 ? ' turn' : ' turns') + '  ·  ' + suffix + '  ·  Timing only';
     const warnings = [...trace.warnings];
@@ -115,7 +119,9 @@
     }
     $('warning').hidden = !warnings.length;
     $('warning').textContent = warnings.join(' ');
-    $('footnote').textContent = source === 'benchmark'
+    $('footnote').textContent = source === 'demo'
+      ? 'Recorded with python turngap.pyz --demo. Replay shows timing only. No sound will play.'
+      : source === 'benchmark'
       ? 'Amadeus public timings. The clock starts at chat.send and excludes acoustic playback.'
       : source === 'lab' ? 'Synthetic delays on a virtual clock. No network or audio device involved.'
       : 'Local trace. Export includes only numbered turns and their event times.';
@@ -184,6 +190,19 @@
     focusKey = requested;
     const target = spanByKey(row) ?? (row.end === 'write_failed' ? row.spans.at(-1) : largest(row));
     focusKey = key(target);
+    if (source === 'demo') {
+      const signal = target.to === 'virtual_signal';
+      const tip = $('demo-tip');
+      tip.style.setProperty('--color', color(target));
+      if (signal) {
+        const first = ms(trace.turns[i].events.virtual_write);
+        tip.replaceChildren(name(i) + ' wrote silence at ' + first + ' ms. The first signal came ',
+          node('b', '', ms(target.ms) + ' ms later.'));
+      } else {
+        tip.replaceChildren(name(i) + ' waited ', node('b', '', ms(target.ms) + ' ms'),
+          ' before its first write. Select the pink bar in Turn 02 to compare.');
+      }
+    }
     $('turn').value = i;
     $('route').textContent = name(i) + '   ·   ' + label[row.start] + ' → ' + label[row.end];
     $('total').textContent = ms(row.duration);
@@ -416,8 +435,8 @@
     $('drop').hidden = true;
     if (e.dataTransfer.files.length) read(e.dataTransfer.files[0]);
   });
-  for (const tab of ['benchmark', 'lab', 'custom']) $(tab).onclick = () => {
-    $('speed').value = tab === 'lab' ? '0.25' : '1';
+  for (const tab of tabs) $(tab).onclick = () => {
+    $('speed').value = tab === 'lab' || tab === 'demo' ? '0.25' : '1';
     load(tab);
   };
   $('delay').oninput = $('boundaries').onchange = () => load('lab', true);
@@ -430,5 +449,6 @@
     }
   };
   $('replay').onclick = replay;
-  load('benchmark');
+  $('speed').value = '0.25';
+  load('demo');
 })();

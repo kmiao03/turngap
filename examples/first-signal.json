@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "synthetic": true,
+  "turns": [
+    {
+      "id": "late-output",
+      "events": {
+        "last_active_read": 0,
+        "virtual_write": 401.973,
+        "virtual_signal": 442.919
+      },
+      "virtual_audio": {
+        "input_hz": 16000,
+        "last_read_frames": 19520,
+        "output_hz": 16000,
+        "output_format": "int16",
+        "silent_frames": 640,
+        "offset_in_signal_block": 0
+      }
+    },
+    {
+      "id": "early-silence",
+      "events": {
+        "last_active_read": 0,
+        "virtual_write": 80.833,
+        "virtual_signal": 441.024
+      },
+      "virtual_audio": {
+        "input_hz": 16000,
+        "last_read_frames": 19520,
+        "output_hz": 16000,
+        "output_format": "int16",
+        "silent_frames": 5760,
+        "offset_in_signal_block": 0
+      }
+    }
+  ]
+}
